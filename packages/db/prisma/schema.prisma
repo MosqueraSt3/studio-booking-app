@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CLIENT
+  STAFF
+  ADMIN
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ReminderChannel {
+  WHATSAPP
+  EMAIL
+  SMS
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model User {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email         String    @unique
+  fullName      String    @map("full_name")
+  phone         String?
+  passwordHash  String    @map("password_hash")
+  role          UserRole  @default(CLIENT)
+  avatarUrl     String?   @map("avatar_url")
+  birthDate     DateTime? @map("birth_date") @db.Date
+  favoriteColor String?   @map("favorite_color")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  staff                  Staff?
+  bookings               Booking[]               @relation("ClientBookings")
+  refreshTokens          RefreshToken[]
+  clientNotes            ClientNote[]            @relation("ClientNotes")
+  notificationPreference NotificationPreference?
+
+  @@map("users")
+}
+
+model Staff {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String   @unique @map("user_id") @db.Uuid
+  bio           String?
+  instagramUrl  String?  @map("instagram_url")
+  isActive      Boolean  @default(true) @map("is_active")
+  displayOrder  Int      @default(0) @map("display_order")
+  isPartner     Boolean  @default(false) @map("is_partner")
+  commissionPct Decimal? @map("commission_pct") @db.Decimal(5, 2)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user              User               @relation(fields: [userId], references: [id])
+  staffServices     StaffService[]
+  availabilitySlots AvailabilitySlot[]
+  bookings          Booking[]          @relation("StaffBookings")
+  clientNotes       ClientNote[]       @relation("StaffClientNotes")
+  dailyIncomes      DailyIncome[]
+
+  @@map("staff")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("refresh_tokens")
+}
+
+model ServiceCategory {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  slug         String   @unique
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  services Service[]
+
+  @@map("service_categories")
+}
+
+model Service {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  categoryId          String   @map("category_id") @db.Uuid
+  name                String
+  description         String?
+  durationMinutes     Int      @map("duration_minutes")
+  price               Decimal  @db.Decimal(10, 2)
+  retouchPrice        Decimal? @map("retouch_price") @db.Decimal(10, 2)
+  /// Days after this service until the client is due for a retouch. Null: not tracked (add-ons).
+  retouchIntervalDays Int?     @map("retouch_interval_days")
+  requiresPatchTest   Boolean  @default(false) @map("requires_patch_test")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  category      ServiceCategory @relation(fields: [categoryId], references: [id])
+  staffServices StaffService[]
+  bookings      Booking[]
+
+  @@map("services")
+}
+
+model StaffService {
+  staffId   String @map("staff_id") @db.Uuid
+  serviceId String @map("service_id") @db.Uuid
+
+  staff   Staff   @relation(fields: [staffId], references: [id])
+  service Service @relation(fields: [serviceId], references: [id])
+
+  @@id([staffId, serviceId])
+  @@map("staff_services")
+}
+
+model AvailabilitySlot {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staffId     String   @map("staff_id") @db.Uuid
+  slotDate    DateTime @map("slot_date") @db.Date
+  startTime   String   @map("start_time")
+  endTime     String   @map("end_time")
+  isBlocked   Boolean  @default(false) @map("is_blocked")
+  blockReason String?  @map("block_reason")
+  version     Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  staff Staff @relation(fields: [staffId], references: [id])
+
+  @@index([staffId, slotDate])
+  @@map("availability_slots")
+}
+
+model Booking {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId           String        @map("client_id") @db.Uuid
+  staffId            String        @map("staff_id") @db.Uuid
+  serviceId          String        @map("service_id") @db.Uuid
+  startsAt           DateTime      @map("starts_at")
+  endsAt             DateTime      @map("ends_at")
+  status             BookingStatus @default(PENDING)
+  isRetouch          Boolean       @default(false) @map("is_retouch")
+  notes              String?
+  priceCharged       Decimal       @map("price_charged") @db.Decimal(10, 2)
+  depositAmount      Decimal       @default(0) @map("deposit_amount") @db.Decimal(10, 2)
+  fineAmount         Decimal       @default(0) @map("fine_amount") @db.Decimal(10, 2)
+  cancellationReason String?       @map("cancellation_reason")
+  /// Secret for the client's satisfaction survey link (/encuesta/<token>); created on demand.
+  surveyToken        String?       @unique @map("survey_token")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  client    User              @relation("ClientBookings", fields: [clientId], references: [id])
+  staff     Staff             @relation("StaffBookings", fields: [staffId], references: [id])
+  service   Service           @relation(fields: [serviceId], references: [id])
+  reminders BookingReminder[]
+
+  @@index([staffId, startsAt, endsAt])
+  @@index([clientId, startsAt(sort: Desc)])
+  @@map("bookings")
+}
+
+model BookingReminder {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId   String          @map("booking_id") @db.Uuid
+  channel     ReminderChannel
+  status      ReminderStatus  @default(PENDING)
+  scheduledAt DateTime        @map("scheduled_at")
+  sentAt      DateTime?       @map("sent_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([scheduledAt, status])
+  @@map("booking_reminders")
+}
+
+model ClientNote {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String   @map("client_id") @db.Uuid
+  staffId   String   @map("staff_id") @db.Uuid
+  content   String
+  isPrivate Boolean  @default(true) @map("is_private")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client User  @relation("ClientNotes", fields: [clientId], references: [id])
+  staff  Staff @relation("StaffClientNotes", fields: [staffId], references: [id])
+
+  @@map("client_notes")
+}
+
+model NotificationPreference {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String   @unique @map("user_id") @db.Uuid
+  emailReminders      Boolean  @default(true) @map("email_reminders")
+  whatsappReminders   Boolean  @default(true) @map("whatsapp_reminders")
+  smsReminders        Boolean  @default(false) @map("sms_reminders")
+  reminderHoursBefore Int      @default(24) @map("reminder_hours_before")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("notification_preferences")
+}
+
+// ─── Finance module ────────────────────────────────────────────────────────────
+
+model FinancialReport {
+  id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  year   Int
+  month  Int
+  period Int
+  notes  String?
+  /// True once the fixed expenses were carried over from the previous period (or edited by hand).
+  /// Prevents re-filling a period whose expenses were intentionally cleared.
+  expensesInitialized Boolean @default(false) @map("expenses_initialized")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  entries  DailyIncome[]
+  expenses ReportExpense[]
+  config   ReportConfig?
+
+  @@unique([year, month, period])
+  @@map("financial_reports")
+}
+
+model DailyIncome {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportId String   @map("report_id") @db.Uuid
+  staffId  String   @map("staff_id") @db.Uuid
+  date     DateTime @db.Date
+  amount   Decimal  @db.Decimal(12, 2)
+
+  report FinancialReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  staff  Staff           @relation(fields: [staffId], references: [id])
+
+  @@unique([reportId, staffId, date])
+  @@map("daily_incomes")
+}
+
+model ReportExpense {
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportId String  @map("report_id") @db.Uuid
+  name     String
+  amount   Decimal @db.Decimal(12, 2)
+
+  report FinancialReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("report_expenses")
+}
+
+model ReportConfig {
+  id                 String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportId           String  @unique @map("report_id") @db.Uuid
+  savingsPct         Decimal @default(10) @map("savings_pct") @db.Decimal(5, 2)
+  reinvestmentPct    Decimal @default(10) @map("reinvestment_pct") @db.Decimal(5, 2)
+  suppliesPct        Decimal @default(24) @map("supplies_pct") @db.Decimal(5, 2)
+  suppliesBalance    Decimal @default(0) @map("supplies_balance") @db.Decimal(12, 2)
+  suppliesDeductions Decimal @default(0) @map("supplies_deductions") @db.Decimal(12, 2)
+  ownerDeductions    Decimal @default(0) @map("owner_deductions") @db.Decimal(12, 2)
+  ownerCarryForward  Decimal @default(0) @map("owner_carry_forward") @db.Decimal(12, 2)
+
+  report FinancialReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("report_configs")
+}
+
+// ─── Deferred tables (schema only, no business logic in Sprint 1) ─────────────
+
+model PatchTest {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String   @map("client_id") @db.Uuid
+  staffId   String   @map("staff_id") @db.Uuid
+  testedAt  DateTime @map("tested_at")
+  result    String?
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("patch_tests")
+}
+
+model PortfolioItem {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staffId     String   @map("staff_id") @db.Uuid
+  imageUrl    String   @map("image_url")
+  caption     String?
+  isPublished Boolean  @default(false) @map("is_published")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("portfolio_items")
+}
+
+model Review {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String    @map("client_id") @db.Uuid
+  staffId   String    @map("staff_id") @db.Uuid
+  bookingId String?   @unique @map("booking_id") @db.Uuid
+  rating    Int
+  comment   String?
+  isVisible Boolean   @default(true) @map("is_visible")
+  /// When the client accepted the data-use authorisation (Ley 1581 de 2012) in the survey.
+  consentAt DateTime? @map("consent_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  @@map("reviews")
+}
