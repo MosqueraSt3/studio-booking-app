@@ -4,6 +4,22 @@ import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { CreateServiceCategoryDto } from './dto/create-service-category.dto';
 
+/** One service as the landing page shows it: no ids of staff, no internal flags. */
+export interface WebService {
+  name: string;
+  description: string | null;
+  durationMinutes: number;
+  price: number;
+  retouchPrice: number | null;
+  retouchIntervalDays: number | null;
+}
+
+export interface WebCategory {
+  slug: string;
+  name: string;
+  services: WebService[];
+}
+
 @Injectable()
 export class ServicesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -19,6 +35,40 @@ export class ServicesService {
       },
     });
     return categories;
+  }
+
+  /** Active services marked for the landing page, cheapest first; sections with none are left out. */
+  async listForWeb(): Promise<WebCategory[]> {
+    const categories = await this.prisma.serviceCategory.findMany({
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      select: {
+        slug: true,
+        name: true,
+        services: {
+          where: { isActive: true, showOnWeb: true },
+          orderBy: [{ price: 'asc' }, { name: 'asc' }],
+          select: {
+            name: true,
+            description: true,
+            durationMinutes: true,
+            price: true,
+            retouchPrice: true,
+            retouchIntervalDays: true,
+          },
+        },
+      },
+    });
+    return categories
+      .filter((c) => c.services.length > 0)
+      .map((c) => ({
+        slug: c.slug,
+        name: c.name,
+        services: c.services.map((s) => ({
+          ...s,
+          price: Number(s.price),
+          retouchPrice: s.retouchPrice === null ? null : Number(s.retouchPrice),
+        })),
+      }));
   }
 
   async listCategories() {
@@ -64,13 +114,13 @@ export class ServicesService {
 
   private async findOrFail(id: string) {
     const service = await this.prisma.service.findUnique({ where: { id } });
-    if (!service) throw new NotFoundException(`Service ${id} not found`);
+    if (!service) throw new NotFoundException('No se encontró el servicio');
     return service;
   }
 
   private async findCategoryOrFail(id: string) {
     const cat = await this.prisma.serviceCategory.findUnique({ where: { id } });
-    if (!cat) throw new NotFoundException(`Category ${id} not found`);
+    if (!cat) throw new NotFoundException('No se encontró la sección');
     return cat;
   }
 }

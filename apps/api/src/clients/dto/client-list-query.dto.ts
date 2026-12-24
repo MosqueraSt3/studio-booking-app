@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class ClientListQueryDto {
@@ -7,6 +7,12 @@ export class ClientListQueryDto {
   @IsString()
   @IsOptional()
   search?: string;
+
+  /** Only clients without a booking in the last 3 years, to review and erase (DATA_GOVERNANCE.md). */
+  @ApiPropertyOptional({ enum: ['true'] })
+  @IsIn(['true'])
+  @IsOptional()
+  inactive?: 'true';
 
   @ApiPropertyOptional({ default: 1 })
   @Type(() => Number)

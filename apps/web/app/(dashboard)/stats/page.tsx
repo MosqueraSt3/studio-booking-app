@@ -1,11 +1,13 @@
 'use client';
 
+import { dayEnd, dayStart, localDay } from '@/lib/dates';
 import { useEffect, useState } from 'react';
-import { statsApi, Stats, ServiceStat } from '@/lib/api';
+import { statsApi, Stats, ServiceStat, SourceStat } from '@/lib/api';
+import { BOOKING_SOURCE_LABELS } from '@/lib/consent-and-source';
 import { ExportMenu, type ExportOption } from '@/components/ExportMenu';
 
 const BOOKING_EXPORTS: ExportOption[] = [
-  { dataset: 'bookings', label: 'Citas', description: 'Una fila por cita del rango, con servicio, staff, estado y valores' },
+  { dataset: 'bookings', label: 'Citas', description: 'Una fila por cita del rango, con servicio, profesional, estado y valores' },
 ];
 
 // ── Period helpers ────────────────────────────────────────────────────────────
@@ -17,18 +19,18 @@ function periodRange(period: Period, custom: { from: string; to: string }) {
   switch (period) {
     case 'this_month':
       return {
-        from: new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10),
-        to: new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10),
+        from: localDay(new Date(now.getFullYear(), now.getMonth(), 1)),
+        to: localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
       };
     case 'last_month':
       return {
-        from: new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 10),
-        to: new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10),
+        from: localDay(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+        to: localDay(new Date(now.getFullYear(), now.getMonth(), 0)),
       };
     case 'this_year':
       return {
-        from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10),
-        to: new Date(now.getFullYear(), 11, 31).toISOString().slice(0, 10),
+        from: localDay(new Date(now.getFullYear(), 0, 1)),
+        to: localDay(new Date(now.getFullYear(), 11, 31)),
       };
     case 'custom':
       return custom;
@@ -77,8 +79,8 @@ function ServiceTracker({ rows }: { rows: ServiceStat[] }) {
   return (
     <div>
       {/* Totals row */}
-      <div className="grid grid-cols-3 gap-3 mb-5">
-        <div className="bg-brand-cream rounded-xl p-4 text-center">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-5">
+        <div className="col-span-2 md:col-span-1 bg-brand-cream rounded-xl p-4 text-center">
           <p className="text-xs font-medium text-brand-brown uppercase tracking-wider">Ingresos total</p>
           <p className="text-xl font-bold text-brand-brown mt-1">${totalRevenue.toLocaleString('es-CO')}</p>
         </div>
@@ -93,7 +95,7 @@ function ServiceTracker({ rows }: { rows: ServiceStat[] }) {
       </div>
 
       {/* Per-service breakdown */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+      <div className="bg-brand-white rounded-xl border border-brand-brown/15 overflow-x-auto [&>*]:min-w-[560px]">
         <div className="grid grid-cols-[1fr_80px_64px_64px_100px] gap-3 px-4 py-2.5 border-b border-gray-100 bg-gray-50">
           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Servicio</p>
           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Ingresos</p>
@@ -163,12 +165,50 @@ function ServiceTracker({ rows }: { rows: ServiceStat[] }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+function SourceTable({ rows }: { rows: SourceStat[] }) {
+  const total = rows.reduce((s, r) => s + r.bookings, 0);
+  if (total === 0) {
+    return (
+      <div className="bg-brand-white rounded-xl border border-brand-brown/15 p-8 text-center">
+        <p className="text-sm text-brand-black/40">Sin citas en este período</p>
+      </div>
+    );
+  }
+  return (
+    <div className="bg-brand-white rounded-xl border border-brand-brown/15 overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-brand-brown/10 bg-brand-cream/40 text-xs text-brand-black/50 uppercase">
+            <th className="text-left px-4 py-2.5 font-semibold">Origen</th>
+            <th className="text-right px-4 py-2.5 font-semibold">Citas</th>
+            <th className="text-right px-4 py-2.5 font-semibold">% de citas</th>
+            <th className="text-right px-4 py-2.5 font-semibold">Clientas nuevas</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.source ?? 'none'} className="border-b border-brand-brown/5 last:border-0">
+              <td className={`px-4 py-2.5 ${r.source ? 'text-brand-black' : 'text-brand-black/40'}`}>
+                {r.source ? BOOKING_SOURCE_LABELS[r.source] : 'Sin registrar'}
+              </td>
+              <td className="px-4 py-2.5 text-right text-brand-black">{r.bookings}</td>
+              <td className="px-4 py-2.5 text-right text-brand-black/60">{Math.round((r.bookings / total) * 100)}%</td>
+              <td className="px-4 py-2.5 text-right text-brand-black">{r.newClients}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function StatsPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [period, setPeriod] = useState<Period>('this_month');
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [serviceStats, setServiceStats] = useState<ServiceStat[]>([]);
   const [loadingServices, setLoadingServices] = useState(false);
+  const [sourceStats, setSourceStats] = useState<SourceStat[]>([]);
 
   const exportRange = periodRange(period, custom);
 
@@ -181,9 +221,16 @@ export default function StatsPage() {
     if (!range.from || !range.to) return;
     setLoadingServices(true);
     statsApi
-      .getServiceStats(`${range.from}T00:00:00Z`, `${range.to}T23:59:59Z`)
+      .getServiceStats(dayStart(range.from), dayEnd(range.to))
       .then(setServiceStats)
       .finally(() => setLoadingServices(false));
+    statsApi
+      .getSourceStats(dayStart(range.from), dayEnd(range.to))
+      .then(setSourceStats)
+      .catch((err: unknown) => {
+        setSourceStats([]);
+        throw err;
+      });
   }, [period, custom]);
 
   return (
@@ -213,7 +260,7 @@ export default function StatsPage() {
             color="text-green-600"
           />
           <MetricCard
-            label="Tasa de no-show"
+            label="No asistieron"
             value={`${stats.no_show_rate_this_month}%`}
             sub="Este mes"
             color={stats.no_show_rate_this_month > 20 ? 'text-red-600' : 'text-orange-500'}
@@ -229,11 +276,11 @@ export default function StatsPage() {
 
       {/* ── Service tracker ─────────────────────────────────────────────────── */}
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-bold text-gray-900">Tracker de servicios</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h2 className="text-base font-bold text-gray-900">Servicios del período</h2>
 
           {/* Period selector */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex rounded-lg border border-gray-200 overflow-hidden text-sm">
               {(['this_month', 'last_month', 'this_year'] as Period[]).map((p) => (
                 <button
@@ -293,6 +340,16 @@ export default function StatsPage() {
         ) : (
           <ServiceTracker rows={serviceStats} />
         )}
+      </div>
+
+      {/* ── Booking source ──────────────────────────────────────────────────── */}
+      <div>
+        <h2 className="text-base font-bold text-brand-black mb-1">¿Cómo se enteraron?</h2>
+        <p className="text-xs text-brand-black/50 mb-4">
+          Citas del período por origen y clientas cuya primera cita completada cayó en el período. Mide qué
+          contenido trae citas.
+        </p>
+        <SourceTable rows={sourceStats} />
       </div>
     </div>
   );

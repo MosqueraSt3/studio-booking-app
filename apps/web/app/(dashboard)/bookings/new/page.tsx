@@ -1,5 +1,6 @@
 'use client';
 
+import { BOOKING_SOURCES, BOOKING_SOURCE_LABELS, type BookingSource } from '@/lib/consent-and-source';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -11,7 +12,7 @@ import {
   ServiceCategory,
   AvailabilitySlot,
   ClientSummary,
-  StaffMember,
+  StaffSummary,
 } from '@/lib/api';
 import { ClientQuickView } from '@/components/ClientQuickView';
 
@@ -43,7 +44,7 @@ export default function NewBookingPage() {
   const [selectedServices, setSelectedServices] = useState<SelectedService[]>([]);
 
   // Step 3
-  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [staffList, setStaffList] = useState<StaffSummary[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState('');
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
@@ -52,6 +53,8 @@ export default function NewBookingPage() {
 
   // Step 4
   const [notes, setNotes] = useState('');
+  const [source, setSource] = useState<BookingSource | ''>('');
+  const [sourceCode, setSourceCode] = useState('');
   const [deposit, setDeposit] = useState('');
   const [fine, setFine] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -82,7 +85,7 @@ export default function NewBookingPage() {
   useEffect(() => {
     if (step === 3 && selectedServices.length > 0) {
       const selectedServiceIds = new Set(selectedServices.map((s) => s.id));
-      staffApi.list().then((all) => {
+      staffApi.directory().then((all) => {
         // only staff that offer ALL selected services and are active
         const filtered = all.filter(
           (s) =>
@@ -106,7 +109,10 @@ export default function NewBookingPage() {
     availabilityApi
       .getPublic(selectedStaffId, selectedDate, selectedServices[0].id, totalDuration)
       .then(setSlots)
-      .catch(() => setSlots([]))
+      .catch((err: unknown) => {
+        setSlots([]);
+        throw err;
+      })
       .finally(() => setLoadingSlots(false));
   }, [selectedStaffId, selectedDate, selectedServices, totalDuration]);
 
@@ -140,6 +146,8 @@ export default function NewBookingPage() {
           startsAt: currentStart.toISOString(),
           isRetouch: svc.isRetouch,
           notes: notes || undefined,
+          source: source || undefined,
+          sourceCode: source && sourceCode.trim() ? sourceCode.trim() : undefined,
           priceCharged: svc.price,
           depositAmount: i === 0 && depositNum > 0 ? depositNum : undefined,
           fineAmount: i === 0 && fineNum > 0 ? fineNum : undefined,
@@ -194,7 +202,7 @@ export default function NewBookingPage() {
         <div className="space-y-4">
           <input
             type="text"
-            placeholder="Buscar cliente por nombre o email..."
+            placeholder="Buscar cliente por nombre o correo..."
             value={clientSearch}
             onChange={(e) => setClientSearch(e.target.value)}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
@@ -549,6 +557,45 @@ export default function NewBookingPage() {
               </div>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="booking-source" className="block text-sm font-medium text-brand-black mb-1">
+                ¿Cómo se enteró? <span className="text-brand-black/40 font-normal">(opcional)</span>
+              </label>
+              <select
+                id="booking-source"
+                value={source}
+                onChange={(e) => setSource(e.target.value as BookingSource | '')}
+                className="w-full border border-brand-brown/30 rounded-lg px-3 py-2 text-sm bg-brand-white focus:outline-none focus:ring-2 focus:ring-brand-brown"
+              >
+                <option value="">No se sabe</option>
+                {BOOKING_SOURCES.map((s) => (
+                  <option key={s} value={s}>
+                    {BOOKING_SOURCE_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {source && (
+              <div>
+                <label htmlFor="booking-source-code" className="block text-sm font-medium text-brand-black mb-1">
+                  Código del video <span className="text-brand-black/40 font-normal">(opcional)</span>
+                </label>
+                <input
+                  id="booking-source-code"
+                  value={sourceCode}
+                  maxLength={40}
+                  onChange={(e) => setSourceCode(e.target.value)}
+                  placeholder="V-2026-12-14-1"
+                  className="w-full border border-brand-brown/30 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
+                />
+              </div>
+            )}
+          </div>
+          <p className="text-xs text-brand-black/50 -mt-2">
+            Pregúntalo en la primera cita de la clienta y cuando viene por una promoción o un video.
+          </p>
 
           <textarea
             value={notes}

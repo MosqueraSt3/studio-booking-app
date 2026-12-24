@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { exportsApi, type ExportDataset } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 
 export interface ExportOption {
   dataset: ExportDataset;
@@ -14,6 +15,7 @@ export const ExportMenu = ({ options, from, to }: { options: ExportOption[]; fro
   const [busy, setBusy] = useState<ExportDataset | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const { user } = useAuth();
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +37,9 @@ export const ExportMenu = ({ options, from, to }: { options: ExportOption[]; fro
       setBusy(null);
     }
   };
+
+  // CSV exports carry client phones and emails: only the owner can download them (#33).
+  if (user?.role !== 'ADMIN') return null;
 
   return (
     <div className="relative" ref={ref}>

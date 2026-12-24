@@ -25,6 +25,14 @@ export class StatsController {
     return this.statsService.getServiceStats(from, to);
   }
 
+  @Get('sources')
+  getSourceStats(@Query('from') from: string, @Query('to') to: string) {
+    if (Number.isNaN(Date.parse(from ?? '')) || Number.isNaN(Date.parse(to ?? ''))) {
+      throw new BadRequestException('from/to must be dates');
+    }
+    return this.statsService.getSourceStats(from, to);
+  }
+
   @Get('clients')
   getClientActivity(@Query('from') from: string, @Query('to') to: string) {
     if (!DAY_KEY_RE.test(from ?? '') || !DAY_KEY_RE.test(to ?? '') || from > to) {

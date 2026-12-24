@@ -6,16 +6,20 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@studio/types';
+import { AuditAction } from '@studio/db';
+import { Audit } from '../audit/audit.decorator';
 import { DAY_KEY_RE } from '../common/utils/studio-time';
 
 @ApiTags('exports')
 @Controller('admin/exports')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN, UserRole.STAFF)
+// CSV exports carry client phones and emails: owner only (issue #33).
+@Roles(UserRole.ADMIN)
 @ApiBearerAuth()
 export class ExportsController {
   constructor(private readonly exportsService: ExportsService) {}
 
+  @Audit(AuditAction.EXPORT, 'export')
   @Get(':dataset')
   async export(
     @Param('dataset') dataset: string,

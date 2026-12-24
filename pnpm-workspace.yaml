@@ -1,6 +1,7 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  - 'e2e'
 
 # pnpm 10 no ejecuta scripts de instalación de dependencias salvo que se aprueben aquí.
 onlyBuiltDependencies:
@@ -10,3 +11,9 @@ onlyBuiltDependencies:
   - unrs-resolver
 ignoredBuiltDependencies:
   - '@nestjs/core' # solo un mensaje de opencollective
+
+# Versiones parchadas de dependencias indirectas con vulnerabilidades (issue #32).
+# Next 15 (postcss) y jsonwebtoken (semver) arrastran versiones vulnerables; quitar cada línea cuando el paquete padre ya traiga la versión corregida.
+overrides:
+  postcss@<8.5.18: ^8.5.18
+  semver@>=7.0.0 <7.8.6: ^7.8.6

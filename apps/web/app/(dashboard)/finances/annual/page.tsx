@@ -30,7 +30,7 @@ type Scope = 'year' | 1 | 2 | 3 | 4;
 const FINANCE_EXPORTS: ExportOption[] = [
   { dataset: 'finance-monthly', label: 'Resumen mensual', description: 'Una fila por mes: bruto, pagos, gastos, neto, márgenes' },
   { dataset: 'finance-quincenas', label: 'Quincenas', description: 'Una fila por quincena con configuración y distribución' },
-  { dataset: 'finance-daily-income', label: 'Ingresos diarios', description: 'Una fila por día y staff' },
+  { dataset: 'finance-daily-income', label: 'Ingresos diarios', description: 'Una fila por día y profesional' },
   { dataset: 'finance-expenses', label: 'Gastos', description: 'Una fila por gasto registrado' },
 ];
 
@@ -57,7 +57,7 @@ const pctLabel = (n: number) => `${n.toLocaleString('es-CO', { maximumFractionDi
 // Segment colors of the monthly composition bar — one hue, stepped by lightness
 const SEGMENTS = [
   { key: 'totalNeto', label: 'Neto', className: 'bg-brand-brown' },
-  { key: 'totalStaffPayments', label: 'Pagos staff', className: 'bg-brand-brown/45' },
+  { key: 'totalStaffPayments', label: 'Pagos al equipo', className: 'bg-brand-brown/45' },
   { key: 'totalExpenses', label: 'Gastos fijos', className: 'bg-brand-brown/20' },
 ] as const;
 
@@ -96,7 +96,7 @@ const KpiRow = ({
   <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
     <KpiTile label="Total bruto" value={COP(totals.totalBruto)} sub={<Growth value={yoy} suffix="vs año anterior" />} />
     <KpiTile
-      label="Pagos staff"
+      label="Pagos al equipo"
       value={COP(totals.totalStaffPayments)}
       sub={`${pctLabel(totals.staffPaymentsPct)} del bruto`}
     />
@@ -180,7 +180,7 @@ const MonthlyChart = ({ months }: { months: AnnualMonth[] }) => {
             ) : (
               <div className="space-y-0.5 text-brand-black/70">
                 <div className="flex justify-between gap-4"><span>Bruto</span><span className="font-medium text-brand-black">{COP(hovered.totalBruto)}</span></div>
-                <div className="flex justify-between gap-4"><span>Pagos staff</span><span>{COP(hovered.totalStaffPayments)}</span></div>
+                <div className="flex justify-between gap-4"><span>Pagos al equipo</span><span>{COP(hovered.totalStaffPayments)}</span></div>
                 <div className="flex justify-between gap-4"><span>Gastos fijos</span><span>{COP(hovered.totalExpenses)}</span></div>
                 <div className="flex justify-between gap-4"><span>Neto</span><span className={`font-medium ${hovered.totalNeto < 0 ? 'text-red-600' : 'text-brand-brown'}`}>{COP(hovered.totalNeto)}</span></div>
                 <div className="flex justify-between gap-4"><span>Margen</span><span>{pctLabel(hovered.netMarginPct)}</span></div>
@@ -227,8 +227,8 @@ const MonthlyTable = ({ rows }: { rows: TableRow[] }) => {
             <th className="text-right py-2 px-2 font-medium">Bruto</th>
             <th className="text-right py-2 px-2 font-medium">vs mes ant.</th>
             <th className="text-right py-2 px-2 font-medium">vs año ant.</th>
-            <th className="text-right py-2 px-2 font-medium">Pagos staff</th>
-            <th className="text-right py-2 px-2 font-medium">% staff</th>
+            <th className="text-right py-2 px-2 font-medium">Pagos al equipo</th>
+            <th className="text-right py-2 px-2 font-medium">% equipo</th>
             <th className="text-right py-2 px-2 font-medium">Gastos</th>
             <th className="text-right py-2 px-2 font-medium">% gastos</th>
             <th className="text-right py-2 px-2 font-medium">Neto</th>
@@ -236,7 +236,7 @@ const MonthlyTable = ({ rows }: { rows: TableRow[] }) => {
             <th className="text-right py-2 px-2 font-medium">Ahorro</th>
             <th className="text-right py-2 px-2 font-medium">Reinversión</th>
             <th className="text-right py-2 px-2 font-medium">Insumos</th>
-            <th className="text-right py-2 pl-2 font-medium">Sueldo neto</th>
+            <th className="text-right py-2 pl-2 font-medium">Socios, neto</th>
           </tr>
         </thead>
         <tbody>
@@ -363,7 +363,7 @@ const Distribution = ({ totals }: { totals: FinanceTotals }) => {
     { label: 'Ahorro', value: totals.savings },
     { label: 'Reinversión', value: totals.reinvestment },
     { label: 'Insumos', value: totals.suppliesAllocation },
-    { label: 'Sueldo (base)', value: totals.ownerSalaryBase },
+    { label: 'Para los socios', value: totals.ownerSalaryBase },
   ];
   return (
     <div className="space-y-1.5">
@@ -374,7 +374,7 @@ const Distribution = ({ totals }: { totals: FinanceTotals }) => {
         </div>
       ))}
       <div className="flex justify-between text-sm pt-2 mt-1 border-t border-brand-brown/15">
-        <span className="font-semibold text-brand-black">Sueldo neto</span>
+        <span className="font-semibold text-brand-black">Para los socios, neto</span>
         <span className="font-bold text-brand-brown">{COP(totals.ownerSalaryNet)}</span>
       </div>
     </div>
@@ -455,6 +455,9 @@ export default function FinancesAnnualPage() {
             <span className="px-4 py-1.5 rounded-md text-sm font-medium bg-brand-white text-brand-brown shadow-sm">
               Anual
             </span>
+            <Link href="/finances/balance" className="px-4 py-1.5 rounded-md text-sm font-medium text-brand-black/60 hover:text-brand-black">
+              Balance
+            </Link>
           </div>
         </div>
       </div>
@@ -509,7 +512,7 @@ export default function FinancesAnnualPage() {
               </div>
               {scope === 'year' && (
                 <div className="bg-brand-white rounded-xl border border-brand-brown/15 p-5">
-                  <h2 className="text-sm font-semibold text-brand-black mb-4">Ingresos por staff</h2>
+                  <h2 className="text-sm font-semibold text-brand-black mb-4">Ingresos por profesional</h2>
                   <StaffBreakdown staff={data.staff} />
                 </div>
               )}

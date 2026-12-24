@@ -40,7 +40,7 @@ packages/schemas Zod schemas shared by API and web
 packages/types   Shared TypeScript types
 ```
 
-Turborepo and pnpm workspaces; PostgreSQL and Redis in Docker Compose.
+Turborepo and pnpm workspaces; PostgreSQL in Docker Compose. How to publish it: [docs/deploy.md](docs/deploy.md).
 
 **Design decisions** are logged in [DECISIONS.md](DECISIONS.md). Some highlights:
 
@@ -50,6 +50,8 @@ Turborepo and pnpm workspaces; PostgreSQL and Redis in Docker Compose.
   logged after the fact.
 - **Privacy by design with Lumen:** the analytics role `lumen_reader` has column-level grants only. It cannot
   read names, phones, emails, notes or survey comments, and Lumen pseudonymises the IDs it extracts.
+- **Content workflow:** the same data feeds Lumen's weekly short-video ideas; how bookings are measured
+  against those videos is in [docs/content-workflow.md](docs/content-workflow.md).
 
 ## Run it locally
 
@@ -58,10 +60,11 @@ Requires Node 24 (`.nvmrc`), pnpm 10 and Docker.
 ```bash
 nvm use
 pnpm install
-docker compose up -d                       # PostgreSQL 16 and Redis
-cp apps/api/.env.example apps/api/.env     # and apps/web/.env.example → apps/web/.env
+cp .env.example .env                       # set POSTGRES_PASSWORD
+docker compose up -d                       # PostgreSQL 16
+cp apps/api/.env.example apps/api/.env     # same password; and apps/web/.env.example → apps/web/.env
 pnpm --filter @studio/db exec prisma migrate deploy
-pnpm --filter @studio/db exec prisma db seed
+SEED_ADMIN_PASSWORD='…' pnpm --filter @studio/db exec prisma db seed   # 12 characters or more
 pnpm dev                                   # web on :3000, API on :3001 (Swagger at /api/docs)
 ```
 
@@ -73,10 +76,17 @@ bookings and survey answers (the script refuses any other database):
 DATABASE_URL=postgresql://…/lashes_demo pnpm --filter @studio/db db:demo
 ```
 
+## Security, performance and data
+
+- [Diagrams (Spanish)](docs/arquitectura.md): production, publishing, booking states, surveys, data and permissions.
+- [Performance](docs/performance.md): latency of the main routes with 5 years of synthetic data, and how to repeat it.
+- [Data governance](DATA_GOVERNANCE.md): personal-data inventory, access, retention, client rights and backups (Ley 1581).
+- [Backups](docs/backups.md): daily encrypted copies, and how to restore them.
+
 ## Status
 
-In daily use at the studio since Q4 2026, on the studio's computer. Next steps are tracked as issues:
-hosting it online, deleting bookings created by mistake, changing a booking's service, a security,
+In daily use at the studio since Q4 2026, online since 19 December 2026. Next steps are tracked as issues:
+deleting bookings created by mistake, changing a booking's service, a security,
 performance and data-governance review, and inviting clients to leave a Google review after the survey.
 
 ## License

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsInt, IsOptional, IsString, IsUrl, MinLength, Min } from 'class-validator';
+import { IsEmail, IsInt, IsOptional, IsString, IsUrl, MaxLength, Min, MinLength } from 'class-validator';
 
 export class CreateStaffDto {
   @ApiProperty()
@@ -12,7 +12,8 @@ export class CreateStaffDto {
 
   @ApiProperty()
   @IsString()
-  @MinLength(8)
+  @MinLength(12)
+  @MaxLength(72) // bcrypt ignores anything longer
   password!: string;
 
   @ApiPropertyOptional()

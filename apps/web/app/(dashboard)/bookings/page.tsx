@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { dayEnd, dayStart, localDay } from '@/lib/dates';
+import { useCallback, useState } from 'react';
+import { LoadFailed } from '@/components/LoadFailed';
+import { useRemote } from '@/lib/use-remote';
 import Link from 'next/link';
 import { bookingsApi, BookingSummary } from '@/lib/api';
 import EditBookingModal from '@/components/EditBookingModal';
@@ -19,11 +22,11 @@ const STATUS_LABELS: Record<string, string> = {
   CONFIRMED: 'Confirmada',
   COMPLETED: 'Completada',
   CANCELLED: 'Cancelada',
-  NO_SHOW: 'No show',
+  NO_SHOW: 'No asistió',
 };
 
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return localDay(new Date());
 }
 
 function fmt(iso: string) {
@@ -42,26 +45,15 @@ export default function BookingsPage() {
   const today = todayISO();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
-  const [bookings, setBookings] = useState<BookingSummary[]>([]);
-  const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<BookingSummary | null>(null);
   const [surveying, setSurveying] = useState<BookingSummary | null>(null);
 
-  const load = () => {
-    setLoading(true);
-    bookingsApi
-      .list(`${from}T00:00:00Z`, `${to}T23:59:59Z`)
-      .then(setBookings)
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    load();
-  }, [from, to]);
+  const load = useCallback(() => bookingsApi.list(dayStart(from), dayEnd(to)), [from, to]);
+  const { data: bookings, loading, failed, reload } = useRemote<BookingSummary[]>(load, []);
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-xl font-bold text-gray-900">Citas</h1>
         <Link
           href="/bookings/new"
@@ -72,7 +64,7 @@ export default function BookingsPage() {
       </div>
 
       {/* Date filter */}
-      <div className="flex items-center gap-3 mb-6">
+      <div className="flex flex-wrap items-center gap-3 mb-6">
         <div className="flex items-center gap-2">
           <label className="text-sm text-gray-500">Desde</label>
           <input
@@ -103,8 +95,8 @@ export default function BookingsPage() {
             start.setDate(start.getDate() - start.getDay());
             const end = new Date(start);
             end.setDate(start.getDate() + 6);
-            setFrom(start.toISOString().slice(0, 10));
-            setTo(end.toISOString().slice(0, 10));
+            setFrom(localDay(start));
+            setTo(localDay(end));
           }}
           className="text-sm text-gray-500 hover:text-brand-brown"
         >
@@ -113,8 +105,8 @@ export default function BookingsPage() {
         <button
           onClick={() => {
             const now = new Date();
-            setFrom(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10));
-            setTo(new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10));
+            setFrom(localDay(new Date(now.getFullYear(), now.getMonth(), 1)));
+            setTo(localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
           }}
           className="text-sm text-gray-500 hover:text-brand-brown"
         >
@@ -123,8 +115,8 @@ export default function BookingsPage() {
       </div>
 
       {/* Stats summary */}
-      {!loading && bookings.length > 0 && (
-        <div className="grid grid-cols-4 gap-3 mb-5">
+      {!loading && !failed && bookings.length > 0 && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
           {(['CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'] as const).map((s) => {
             const count = bookings.filter((b) => b.status === s).length;
             return (
@@ -141,10 +133,38 @@ export default function BookingsPage() {
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         {loading ? (
           <p className="text-sm text-gray-400 text-center py-12">Cargando...</p>
+        ) : failed ? (
+          <LoadFailed what="las citas" onRetry={reload} />
         ) : bookings.length === 0 ? (
           <p className="text-sm text-gray-400 text-center py-12">No hay citas en este período</p>
         ) : (
-          <table className="w-full text-sm">
+          <>
+          <ul className="md:hidden divide-y divide-brand-brown/10">
+            {bookings.map((b) => (
+              <li key={b.id} className="px-4 py-3 text-sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-brand-black/60">{fmt(b.startsAt)} · {fmtTime(b.startsAt)}</p>
+                    <p className="font-medium truncate">{b.client.fullName}</p>
+                    <p className="text-brand-black/60">{b.service.name}{b.isRetouch && ' · Retoque'}</p>
+                  </div>
+                  <span className={`shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_COLORS[b.status] ?? ''}`}>
+                    {STATUS_LABELS[b.status] ?? b.status}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between">
+                  <p className="font-medium">${Number(b.priceCharged).toLocaleString('es-CO')}</p>
+                  <div className="flex text-brand-brown font-medium">
+                    {b.status === 'COMPLETED' && (
+                      <button onClick={() => setSurveying(b)} className="px-3 py-2">Encuesta</button>
+                    )}
+                    <button onClick={() => setEditing(b)} className="pl-3 py-2">Editar</button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <table className="hidden md:table w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
                 <th className="text-left px-4 py-3 font-medium">Fecha</th>
@@ -213,6 +233,7 @@ export default function BookingsPage() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </div>
 
@@ -222,7 +243,7 @@ export default function BookingsPage() {
         <EditBookingModal
           booking={editing}
           onClose={() => setEditing(null)}
-          onSaved={load}
+          onSaved={reload}
         />
       )}
     </div>

@@ -1,6 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { FailedLoginsNotice } from '@/components/FailedLoginsNotice';
+import { useAuth } from '@/lib/auth-context';
+import { LoadFailed } from '@/components/LoadFailed';
+import { useRemote } from '@/lib/use-remote';
 import { bookingsApi, BookingSummary } from '@/lib/api';
 import EditBookingModal from '@/components/EditBookingModal';
 
@@ -31,27 +35,24 @@ function formatDateLabel(dateStr: string) {
 }
 
 export default function AgendaPage() {
+  const { user } = useAuth();
   const [date, setDate] = useState(toLocalISODate(new Date()));
-  const [bookings, setBookings] = useState<BookingSummary[]>([]);
-  const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<BookingSummary | null>(null);
 
-  const load = (d: string) => {
-    setLoading(true);
-    bookingsApi.today(d).then(setBookings).finally(() => setLoading(false));
-  };
-
-  useEffect(() => { load(date); }, [date]);
+  const load = useCallback(() => bookingsApi.today(date), [date]);
+  const { data: bookings, loading, failed, reload } = useRemote<BookingSummary[]>(load, []);
 
   const updateStatus = async (id: string, status: string) => {
     await bookingsApi.updateStatus(id, { status });
-    load(date);
+    void reload();
   };
 
   const isToday = date === toLocalISODate(new Date());
 
   return (
     <div>
+      {user?.role === 'ADMIN' && <FailedLoginsNotice />}
+
       <div className="mb-6">
         {/* Date navigation */}
         <div className="flex items-center gap-3 mb-1">
@@ -90,12 +91,14 @@ export default function AgendaPage() {
         </div>
 
         <p className="text-sm text-gray-500 mt-0.5">
-          {loading ? '...' : `${bookings.length} ${bookings.length === 1 ? 'cita confirmada' : 'citas confirmadas'}`}
+          {loading || failed ? '...' : `${bookings.length} ${bookings.length === 1 ? 'cita confirmada' : 'citas confirmadas'}`}
         </p>
       </div>
 
       {loading ? (
         <p className="text-gray-400 text-sm">Cargando...</p>
+      ) : failed ? (
+        <LoadFailed what="las citas" onRetry={reload} />
       ) : bookings.length === 0 ? (
         <div className="text-center py-16 text-gray-400">
           <p className="text-4xl mb-3">📋</p>
@@ -106,7 +109,7 @@ export default function AgendaPage() {
           {bookings.map((b) => (
             <div
               key={b.id}
-              className="bg-white rounded-xl border border-gray-200 p-4 flex items-center justify-between shadow-sm"
+              className="bg-white rounded-xl border border-brand-brown/15 p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between shadow-sm"
             >
               <div className="flex items-center gap-4">
                 <div className="text-center min-w-[56px]">
@@ -126,8 +129,8 @@ export default function AgendaPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 md:gap-4">
+                <div className="text-sm md:text-right">
                   <p className="font-medium text-gray-900">
                     ${Number(b.priceCharged).toLocaleString('es-CO')}
                   </p>
@@ -137,7 +140,7 @@ export default function AgendaPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 [&>button]:min-h-9 md:[&>button]:min-h-0">
                   <button
                     onClick={() => updateStatus(b.id, 'COMPLETED')}
                     className="text-xs px-2.5 py-1 rounded-full font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
@@ -148,7 +151,7 @@ export default function AgendaPage() {
                     onClick={() => updateStatus(b.id, 'NO_SHOW')}
                     className="text-xs px-2.5 py-1 rounded-full font-medium bg-orange-100 text-orange-700 hover:bg-orange-200 transition-colors"
                   >
-                    No show
+                    No asistió
                   </button>
                   <button
                     onClick={() => setEditing(b)}
@@ -167,7 +170,7 @@ export default function AgendaPage() {
         <EditBookingModal
           booking={editing}
           onClose={() => setEditing(null)}
-          onSaved={() => load(date)}
+          onSaved={reload}
         />
       )}
     </div>

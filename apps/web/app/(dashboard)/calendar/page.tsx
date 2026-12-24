@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { dayEnd, dayStart, localDay } from '@/lib/dates';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LoadFailed } from '@/components/LoadFailed';
+import { useRemote } from '@/lib/use-remote';
 import { bookingsApi, BookingSummary } from '@/lib/api';
 import EditBookingModal from '@/components/EditBookingModal';
 
@@ -14,24 +17,33 @@ function getWeekDates(anchor: Date): Date[] {
   });
 }
 
-const HOURS = Array.from({ length: 10 }, (_, i) => i + 8); // 8–17
+/** 8 to 17, stretched to reach any earlier or later booking: one outside the grid would not be seen. */
+const hoursFor = (bookings: BookingSummary[]) => {
+  const starts = bookings.map((b) => new Date(b.startsAt).getHours());
+  const first = Math.min(8, ...starts);
+  const last = Math.max(17, ...starts);
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+};
 const DAY_LABELS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 export default function CalendarPage() {
   const [anchor, setAnchor] = useState(new Date());
-  const [bookings, setBookings] = useState<BookingSummary[]>([]);
   const [editing, setEditing] = useState<BookingSummary | null>(null);
   const weekDates = getWeekDates(anchor);
 
-  const load = () => {
-    const from = weekDates[0].toISOString().slice(0, 10) + 'T00:00:00Z';
-    const to = weekDates[6].toISOString().slice(0, 10) + 'T23:59:59Z';
-    bookingsApi.list(from, to).then(setBookings);
-  };
-
-  useEffect(() => {
-    load();
+  const load = useCallback(() => {
+    const week = getWeekDates(anchor);
+    const from = dayStart(localDay(week[0]));
+    const to = dayEnd(localDay(week[6]));
+    return bookingsApi.list(from, to);
   }, [anchor]);
+  const { data: bookings, loading, failed, reload } = useRemote<BookingSummary[]>(load, []);
+
+  // Phone: the week starts on Sunday, so bring today into view
+  const todayRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!loading) todayRef.current?.scrollIntoView();
+  }, [loading]);
 
   const shift = (days: number) => {
     const d = new Date(anchor);
@@ -44,7 +56,7 @@ export default function CalendarPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-xl font-bold text-gray-900">Calendario</h1>
         <div className="flex items-center gap-2">
           <button
@@ -65,7 +77,50 @@ export default function CalendarPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+      {failed && (
+        <div className="mb-4">
+          <LoadFailed what="las citas" onRetry={reload} />
+        </div>
+      )}
+
+      {/* Phone: a list by day, because seven columns do not fit */}
+      <div className="md:hidden space-y-4">
+        {weekDates.map((d) => {
+          const dayBookings = bookings
+            .filter((b) => new Date(b.startsAt).toDateString() === d.toDateString())
+            .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+          const isToday = d.toDateString() === new Date().toDateString();
+          return (
+            <section key={d.toDateString()} ref={isToday ? todayRef : undefined} className="scroll-mt-4">
+              <h2 className="text-sm font-semibold text-brand-brown mb-1.5">
+                {d.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}
+                {isToday && ' · Hoy'}
+              </h2>
+              {dayBookings.length === 0 ? (
+                <p className="text-sm text-brand-black/50">{failed ? '—' : 'Sin citas'}</p>
+              ) : (
+                <ul className="bg-brand-white rounded-xl border border-brand-brown/15 divide-y divide-brand-brown/10">
+                  {dayBookings.map((b) => (
+                    <li key={b.id}>
+                      <button onClick={() => setEditing(b)} className="w-full text-left flex gap-3 px-4 py-3 text-sm">
+                        <span className="font-semibold text-brand-brown w-20 shrink-0">
+                          {new Date(b.startsAt).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block font-medium truncate">{b.client.fullName}</span>
+                          <span className="block text-brand-black/60 truncate">{b.service.name}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      <div className="hidden md:block bg-brand-white rounded-xl border border-brand-brown/15 overflow-hidden">
         <div className="grid grid-cols-8 border-b border-gray-200">
           <div className="py-2 px-2 text-xs text-gray-400" />
           {weekDates.map((d, i) => (
@@ -76,7 +131,7 @@ export default function CalendarPage() {
           ))}
         </div>
 
-        {HOURS.map((hour) => (
+        {hoursFor(bookings).map((hour) => (
           <div key={hour} className="grid grid-cols-8 border-b border-gray-100 min-h-[48px]">
             <div className="py-1 px-2 text-xs text-gray-400 text-right pr-3 pt-2">
               {String(hour).padStart(2, '0')}:00
@@ -108,7 +163,7 @@ export default function CalendarPage() {
         <EditBookingModal
           booking={editing}
           onClose={() => setEditing(null)}
-          onSaved={load}
+          onSaved={reload}
         />
       )}
     </div>

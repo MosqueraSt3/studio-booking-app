@@ -3,7 +3,9 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ErrorNotice } from '@/components/ErrorNotice';
+import { MobileHeader, MobileTabs } from '@/components/MobileNav';
 import { useAuth } from '@/lib/auth-context';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
@@ -95,6 +97,12 @@ const Icon = {
       <circle cx="12" cy="15" r="1.5" fill="currentColor" />
     </svg>
   ),
+  Shield: () => (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <polyline points="9 12 11 14 15 10" />
+    </svg>
+  ),
   Chevron: ({ open }: { open: boolean }) => (
     <svg
       width="14"
@@ -110,6 +118,13 @@ const Icon = {
       <polyline points="9 18 15 12 9 6" />
     </svg>
   ),
+  Menu: () => (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+    </svg>
+  ),
   Logout: () => (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
       <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
@@ -121,7 +136,8 @@ const Icon = {
 
 // ── Nav structure ─────────────────────────────────────────────────────────────
 
-type NavItem = { href: string; label: string; icon: React.ReactNode; exact?: boolean };
+// roles: who sees the item (omitted = everyone). Studio finances are ADMIN only; STAFF sees her own income (#33).
+type NavItem = { href: string; label: string; icon: React.ReactNode; exact?: boolean; roles?: string[] };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
@@ -130,7 +146,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/agenda', label: 'Agenda', icon: <Icon.Agenda />, exact: true },
       { href: '/stats', label: 'Estadísticas', icon: <Icon.BarChart /> },
-      { href: '/finances', label: 'Finanzas', icon: <Icon.Finance /> },
+      { href: '/finances', label: 'Finanzas', icon: <Icon.Finance />, roles: ['ADMIN'] },
+      { href: '/my-income', label: 'Mis ingresos', icon: <Icon.Finance />, roles: ['STAFF'] },
     ],
   },
   {
@@ -152,10 +169,18 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Estudio',
     items: [
       { href: '/services', label: 'Servicios', icon: <Icon.Scissors /> },
-      { href: '/staff', label: 'Staff', icon: <Icon.UserCheck /> },
+      { href: '/staff', label: 'Equipo', icon: <Icon.UserCheck />, roles: ['ADMIN'] },
       { href: '/availability', label: 'Disponibilidad', icon: <Icon.Clock /> },
+      { href: '/audit', label: 'Registro', icon: <Icon.Shield />, roles: ['ADMIN'] },
     ],
   },
+];
+
+const MOBILE_TABS: NavItem[] = [
+  { href: '/agenda', label: 'Agenda', icon: <Icon.Agenda /> },
+  { href: '/calendar', label: 'Semana', icon: <Icon.Calendar /> },
+  { href: '/bookings/new', label: 'Nueva cita', icon: <Icon.Plus /> },
+  { href: '/clients', label: 'Clientes', icon: <Icon.Users /> },
 ];
 
 function matches(pathname: string, item: NavItem) {
@@ -180,11 +205,21 @@ function groupHasActive(pathname: string, group: NavGroup) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, initializing, logout } = useAuth();
+  const { user, initializing, offline, retry, logout } = useAuth();
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(NAV_GROUPS.map((g) => [g.label, groupHasActive(pathname, g)])),
   );
+
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => setMenuOpen(false), [pathname]);
+
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, []);
 
   if (initializing) {
     return (
@@ -194,10 +229,41 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
+  if (!user && offline) {
+    return (
+      <main className="min-h-screen bg-brand-cream text-brand-brown flex flex-col items-center justify-center text-center px-6">
+        <h1 className="text-2xl font-bold">No hay conexión con la app</h1>
+        <p className="mt-2">Revisa tu internet e intenta de nuevo. Tu sesión sigue abierta.</p>
+        <button
+          onClick={retry}
+          className="mt-6 bg-brand-brown text-brand-white rounded-lg px-5 py-2.5 text-sm font-medium"
+        >
+          Intentar de nuevo
+        </button>
+      </main>
+    );
+  }
+
   if (!user) {
     router.replace('/login');
     return null;
   }
+
+  // A professional has no access to the studio's finances: send her to her own income.
+  if (user.role !== 'ADMIN' && pathname.startsWith('/finances')) {
+    router.replace('/my-income');
+    return null;
+  }
+
+  if (user.role !== 'ADMIN' && (pathname.startsWith('/staff') || pathname.startsWith('/audit'))) {
+    router.replace('/agenda');
+    return null;
+  }
+
+  const navGroups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => !i.roles || i.roles.includes(user.role)),
+  })).filter((g) => g.items.length > 0);
 
   const handleLogout = async () => {
     await logout();
@@ -209,9 +275,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   return (
-    <div className="flex h-screen bg-gray-50">
-      {/* Sidebar */}
-      <aside className="w-60 bg-white border-r border-gray-200 flex flex-col shrink-0">
+    <div className="flex flex-col md:flex-row h-dvh bg-brand-cream/20">
+      <MobileHeader />
+
+      {menuOpen && <div className="md:hidden fixed inset-0 z-40 bg-brand-black/40" onClick={() => setMenuOpen(false)} />}
+
+      {/* Sidebar: on a phone it slides in from the menu button */}
+      <aside
+        className={`w-64 md:w-60 bg-brand-white border-r border-brand-brown/15 flex flex-col shrink-0 fixed inset-y-0 left-0 z-50 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-[transform,visibility] duration-200 motion-reduce:transition-none md:static md:z-auto md:visible md:translate-x-0 md:p-0 ${
+          menuOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
+        }`}
+      >
         {/* Logo */}
         <div className="px-5 py-5 border-b border-gray-100">
           <div className="flex items-center gap-2.5">
@@ -231,7 +305,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-1">
-          {NAV_GROUPS.map((group) => {
+          {navGroups.map((group) => {
             const open = openGroups[group.label] ?? true;
             const hasActive = groupHasActive(pathname, group);
             const isSingle = group.items.length === 1;
@@ -243,7 +317,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                  prefetch
+                  className={`flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm transition-colors ${
                     active
                       ? 'bg-brand-cream text-brand-brown font-medium'
                       : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
@@ -277,7 +352,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         <Link
                           key={item.href}
                           href={item.href}
-                          className={`flex items-center gap-3 pl-4 pr-3 py-2 rounded-lg text-sm transition-colors ${
+                          prefetch
+                          className={`flex items-center gap-3 pl-4 pr-3 py-2.5 md:py-2 rounded-lg text-sm transition-colors ${
                             active
                               ? 'bg-brand-cream text-brand-brown font-medium'
                               : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
@@ -303,7 +379,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-medium text-gray-900 truncate">{user.fullName}</p>
-              <p className="text-xs text-gray-400 truncate">{user.role.toLowerCase()}</p>
+              <p className="text-xs text-brand-black/50 truncate">{user.role === 'ADMIN' ? 'Administración' : 'Profesional'}</p>
             </div>
             <button
               onClick={handleLogout}
@@ -317,9 +393,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-6xl mx-auto px-6 py-6">{children}</div>
+      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto">
+        <div className="max-w-6xl mx-auto px-4 py-4 md:px-6 md:py-6">{children}</div>
       </main>
+
+      <MobileTabs
+        tabs={MOBILE_TABS.map((tab) => ({ ...tab, active: isActive(pathname, tab) }))}
+        menuIcon={<Icon.Menu />}
+        menuOpen={menuOpen}
+        onMenu={() => setMenuOpen(true)}
+      />
+
+      <ErrorNotice />
     </div>
   );
 }

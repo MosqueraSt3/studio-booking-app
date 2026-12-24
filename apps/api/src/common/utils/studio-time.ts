@@ -20,6 +20,22 @@ export const dayKey = (d: Date) => dayKeyFormatter.format(d);
 /** Studio-local time as HH:mm */
 export const timeKey = (d: Date) => timeFormatter.format(d);
 
+// Colombia has no daylight saving time, so the offset is fixed. Never use setHours/getHours for business days:
+// they follow the server's time zone, which is UTC on most hosts.
+const STUDIO_OFFSET = '-05:00';
+
+/** First instant of a studio-local day (YYYY-MM-DD) */
+export const dayStart = (key: string) => new Date(`${key}T00:00:00.000${STUDIO_OFFSET}`);
+
+/** Last instant of a studio-local day (YYYY-MM-DD) */
+export const dayEnd = (key: string) => new Date(`${key}T23:59:59.999${STUDIO_OFFSET}`);
+
+/** Studio-local minutes since midnight */
+export const minutesOfDay = (d: Date) => {
+  const [h, m] = timeKey(d).split(':').map(Number);
+  return h * 60 + m;
+};
+
 export const daysBetween = (fromKey: string, toKey: string) =>
   Math.round((Date.parse(`${toKey}T00:00:00Z`) - Date.parse(`${fromKey}T00:00:00Z`)) / 86_400_000);
 

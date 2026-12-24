@@ -30,7 +30,8 @@ export class CreateClientDto {
 
   @ApiPropertyOptional()
   @IsString()
-  @MinLength(8)
+  @MinLength(12)
+  @MaxLength(72)
   @IsOptional()
   password?: string;
 }

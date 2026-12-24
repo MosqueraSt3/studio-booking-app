@@ -1,4 +1,5 @@
-import { IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsEnum, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { BookingSource } from '@studio/types';
 
 export class UpdateBookingDto {
   @IsOptional()
@@ -9,9 +10,24 @@ export class UpdateBookingDto {
   @IsISO8601()
   startsAt?: string;
 
+  /** Fixes a booking logged with the wrong service; the end time follows the new duration. */
+  @IsOptional()
+  @IsUUID()
+  serviceId?: string;
+
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** null clears it. */
+  @IsOptional()
+  @IsEnum(BookingSource)
+  source?: BookingSource | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  sourceCode?: string | null;
 
   @IsOptional()
   @IsNumber()

@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["omitApi"]
 }
 
 datasource db {
@@ -21,6 +22,35 @@ enum BookingStatus {
   NO_SHOW
 }
 
+/// How a client authorised promotions (Ley 1581 de 2012: prior, express and provable).
+enum ConsentSource {
+  CONSENTIMIENTO_FISICO
+  WHATSAPP
+  ENCUESTA
+}
+
+/// What a WhatsApp message to a client is about; what may be sent depends on her authorisations (Ley 1581).
+enum ContactType {
+  REMINDER // retouch reminder: needs the signed service consent
+  PERMISSION // asks to authorise promotions: once per client
+  OFFER // promotion: only with her promotions authorisation
+}
+
+/// How the client heard of the studio, asked when booking: measures which content brings bookings.
+enum BookingSource {
+  INSTAGRAM_VIDEO
+  INSTAGRAM_OTHER
+  TIKTOK
+  FACEBOOK
+  WEBSITE
+  WHATSAPP_STATUS
+  REFERRAL
+  GOOGLE
+  WALK_IN
+  RETURNING
+  OTHER
+}
+
 enum ReminderChannel {
   WHATSAPP
   EMAIL
@@ -33,6 +63,15 @@ enum ReminderStatus {
   FAILED
 }
 
+enum AuditAction {
+  LOGIN
+  LOGIN_FAILED
+  EXPORT
+  CREATE
+  UPDATE
+  DELETE
+}
+
 model User {
   id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email         String    @unique
@@ -43,14 +82,29 @@ model User {
   avatarUrl     String?   @map("avatar_url")
   birthDate     DateTime? @map("birth_date") @db.Date
   favoriteColor String?   @map("favorite_color")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  /// Separate, optional authorisation to receive promotions; the service consent does not imply it.
+  promotionsConsent       Boolean        @default(false) @map("promotions_consent")
+  promotionsConsentAt     DateTime?      @map("promotions_consent_at")
+  promotionsConsentSource ConsentSource? @map("promotions_consent_source")
+  promotionsRevokedAt     DateTime?      @map("promotions_revoked_at")
+  /// Version (v01, v02…) and date of the signed paper consent. Health answers stay on paper, never here.
+  consentFormVersion      String?        @map("consent_form_version")
+  consentFormSignedAt     DateTime?      @map("consent_form_signed_at") @db.Date
+  /// Set when a client's personal data was erased; her bookings stay for the studio's history.
+  anonymizedAt            DateTime?      @map("anonymized_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   staff                  Staff?
   bookings               Booking[]               @relation("ClientBookings")
   refreshTokens          RefreshToken[]
+  auditEvents            AuditEvent[]
   clientNotes            ClientNote[]            @relation("ClientNotes")
   notificationPreference NotificationPreference?
+  contacts               ClientContact[]         @relation("ContactClient")
+  sentContacts           ClientContact[]         @relation("ContactSender")
 
   @@map("users")
 }
@@ -90,6 +144,25 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+/// Who did what, kept for one year (#34). `detail` never holds personal data of clients.
+model AuditEvent {
+  id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  action    AuditAction
+  /// What it was done to: booking, client, service, service_category, staff, finance_report, export or session
+  entity    String
+  entityId  String?     @map("entity_id")
+  /// Null when a failed login used an unknown email
+  userId    String?     @map("user_id") @db.Uuid
+  ip        String?
+  detail    Json?
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@map("audit_events")
+}
+
 model ServiceCategory {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String
@@ -115,6 +188,8 @@ model Service {
   retouchIntervalDays Int?     @map("retouch_interval_days")
   requiresPatchTest   Boolean  @default(false) @map("requires_patch_test")
   isActive            Boolean  @default(true) @map("is_active")
+  /// Listed on the landing page (nataliavasquez.com) when it is also active.
+  showOnWeb           Boolean  @default(true) @map("show_on_web")
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @updatedAt @map("updated_at")
 
@@ -155,23 +230,27 @@ model AvailabilitySlot {
 }
 
 model Booking {
-  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId           String        @map("client_id") @db.Uuid
-  staffId            String        @map("staff_id") @db.Uuid
-  serviceId          String        @map("service_id") @db.Uuid
-  startsAt           DateTime      @map("starts_at")
-  endsAt             DateTime      @map("ends_at")
-  status             BookingStatus @default(PENDING)
-  isRetouch          Boolean       @default(false) @map("is_retouch")
+  id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId           String         @map("client_id") @db.Uuid
+  staffId            String         @map("staff_id") @db.Uuid
+  serviceId          String         @map("service_id") @db.Uuid
+  startsAt           DateTime       @map("starts_at")
+  endsAt             DateTime       @map("ends_at")
+  status             BookingStatus  @default(PENDING)
+  isRetouch          Boolean        @default(false) @map("is_retouch")
   notes              String?
-  priceCharged       Decimal       @map("price_charged") @db.Decimal(10, 2)
-  depositAmount      Decimal       @default(0) @map("deposit_amount") @db.Decimal(10, 2)
-  fineAmount         Decimal       @default(0) @map("fine_amount") @db.Decimal(10, 2)
-  cancellationReason String?       @map("cancellation_reason")
+  priceCharged       Decimal        @map("price_charged") @db.Decimal(10, 2)
+  depositAmount      Decimal        @default(0) @map("deposit_amount") @db.Decimal(10, 2)
+  fineAmount         Decimal        @default(0) @map("fine_amount") @db.Decimal(10, 2)
+  cancellationReason String?        @map("cancellation_reason")
+  /// How the client heard of the studio (optional; asked on first visits and campaign bookings).
+  source             BookingSource?
+  /// Optional short code of the video or campaign the client mentioned, e.g. V-2026-12-14-1.
+  sourceCode         String?        @map("source_code")
   /// Secret for the client's satisfaction survey link (/encuesta/<token>); created on demand.
-  surveyToken        String?       @unique @map("survey_token")
-  createdAt          DateTime      @default(now()) @map("created_at")
-  updatedAt          DateTime      @updatedAt @map("updated_at")
+  surveyToken        String?        @unique @map("survey_token")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
 
   client    User              @relation("ClientBookings", fields: [clientId], references: [id])
   staff     Staff             @relation("StaffBookings", fields: [staffId], references: [id])
@@ -232,11 +311,11 @@ model NotificationPreference {
 // ─── Finance module ────────────────────────────────────────────────────────────
 
 model FinancialReport {
-  id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  year   Int
-  month  Int
-  period Int
-  notes  String?
+  id                  String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  year                Int
+  month               Int
+  period              Int
+  notes               String?
   /// True once the fixed expenses were carried over from the previous period (or edited by hand).
   /// Prevents re-filling a period whose expenses were intentionally cleared.
   expensesInitialized Boolean @default(false) @map("expenses_initialized")
@@ -287,10 +366,85 @@ model ReportConfig {
   suppliesDeductions Decimal @default(0) @map("supplies_deductions") @db.Decimal(12, 2)
   ownerDeductions    Decimal @default(0) @map("owner_deductions") @db.Decimal(12, 2)
   ownerCarryForward  Decimal @default(0) @map("owner_carry_forward") @db.Decimal(12, 2)
+  /// The team's commissions of this fortnight were paid. Until then they are a debt in the balance sheet.
+  staffPaid          Boolean @default(false) @map("staff_paid")
+  /// What the partners took out of their pocket (the net left after savings, reinvestment and supplies) for this fortnight.
+  ownerWithdrawn     Decimal @default(0) @map("owner_withdrawn") @db.Decimal(12, 2)
 
   report FinancialReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
   @@map("report_configs")
+}
+
+/// Part of the balance sheet a line belongs to.
+enum BalanceSection {
+  CURRENT_ASSET // cash, bank, receivables, supplies on hand
+  FIXED_ASSET // equipment and furniture
+  CURRENT_LIABILITY // suppliers, commissions and taxes still to pay
+  LONG_TERM_LIABILITY // loans paid over more than a year
+}
+
+/// Month-end balance sheet: what the studio owns and owes on the last day of the month. Equity = assets − liabilities.
+model BalanceSheet {
+  id    String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  year  Int
+  month Int
+  notes String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items BalanceItem[]
+
+  @@unique([year, month])
+  @@map("balance_sheets")
+}
+
+model BalanceItem {
+  id       String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sheetId  String         @map("sheet_id") @db.Uuid
+  section  BalanceSection
+  name     String
+  amount   Decimal        @db.Decimal(14, 2)
+  position Int            @default(0)
+
+  sheet BalanceSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+
+  @@index([sheetId])
+  @@map("balance_items")
+}
+
+/// The pockets of the account, as in the fortnightly split. AVAILABLE is the money outside them
+/// (cash, and the commissions not yet paid).
+enum Pocket {
+  SAVINGS
+  REINVESTMENT
+  SUPPLIES
+  SALARY
+  AVAILABLE
+}
+
+enum PocketMovementKind {
+  OPENING // real balance of the pocket on the starting day; the fortnights after it are added on top
+  IN
+  OUT
+}
+
+/// Money that entered or left a pocket outside the fortnightly split: a purchase, a withdrawal from savings…
+model PocketMovement {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  date        DateTime           @db.Date
+  pocket      Pocket
+  kind        PocketMovementKind
+  amount      Decimal            @db.Decimal(14, 2)
+  note        String?
+  /// A purchase that stays in the studio (furniture, a machine): it also counts as equipment in the balance sheet.
+  isEquipment Boolean            @default(false) @map("is_equipment")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([date])
+  @@map("pocket_movements")
 }
 
 // ─── Deferred tables (schema only, no business logic in Sprint 1) ─────────────
@@ -334,4 +488,28 @@ model Review {
   updatedAt DateTime  @updatedAt @map("updated_at")
 
   @@map("reviews")
+}
+
+/// A WhatsApp message the team opened for a client from Clientes › Actividad. Only the type and when: never the text.
+model ClientContact {
+  id       String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId String      @map("client_id") @db.Uuid
+  type     ContactType
+  sentById String      @map("sent_by_id") @db.Uuid
+  sentAt   DateTime    @default(now()) @map("sent_at")
+
+  client User @relation("ContactClient", fields: [clientId], references: [id], onDelete: Cascade)
+  sentBy User @relation("ContactSender", fields: [sentById], references: [id])
+
+  @@index([clientId, sentAt])
+  @@map("client_contacts")
+}
+
+/// The studio's text for each kind of message. {nombre} and {servicio} are filled in for each client.
+model MessageTemplate {
+  type      ContactType @id
+  body      String
+  updatedAt DateTime    @updatedAt @map("updated_at")
+
+  @@map("message_templates")
 }

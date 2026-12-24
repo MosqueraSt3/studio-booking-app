@@ -1,9 +1,12 @@
 'use client';
 
+import { localDay } from '@/lib/dates';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { clientsApi } from '@/lib/api';
-import { calcAge, formatBirthDate, missingProfileFields, toDateInputValue } from '@/lib/client-profile';
+import { useParams, useRouter } from 'next/navigation';
+import { clientsApi, type ClientConsent } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { ConsentCard } from '@/components/ConsentCard';
+import { calcAge, deleteClientQuestion, formatBirthDate, missingProfileFields, toDateInputValue } from '@/lib/client-profile';
 
 interface BookingRow {
   id: string;
@@ -20,7 +23,7 @@ interface NoteRow {
   staff: { user: { fullName: string } };
 }
 
-interface ClientDetail {
+interface ClientDetail extends ClientConsent {
   id: string;
   fullName: string;
   email: string;
@@ -31,6 +34,14 @@ interface ClientDetail {
   bookings: BookingRow[];
   clientNotes: NoteRow[];
 }
+
+const STATUS_LABEL: Record<string, string> = {
+  PENDING: 'Pendiente',
+  CONFIRMED: 'Confirmada',
+  COMPLETED: 'Completada',
+  CANCELLED: 'Cancelada',
+  NO_SHOW: 'No asistió',
+};
 
 const STATUS_COLOR: Record<string, string> = {
   CONFIRMED: 'bg-blue-100 text-blue-700',
@@ -81,8 +92,8 @@ function EditModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-5">Editar cliente</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -96,7 +107,7 @@ function EditModal({
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Correo *</label>
             <input
               type="email"
               required
@@ -120,7 +131,7 @@ function EditModal({
               <input
                 type="date"
                 value={form.birthDate}
-                max={new Date().toISOString().slice(0, 10)}
+                max={localDay(new Date())}
                 onChange={(e) => setForm({ ...form, birthDate: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
               />
@@ -151,9 +162,10 @@ function EditModal({
   );
 }
 
-export default function ClientDetailPage({ params }: { params: { id: string } }) {
-  const { id } = params;
+export default function ClientDetailPage() {
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { user } = useAuth();
   const [client, setClient] = useState<ClientDetail | null>(null);
   const [showEdit, setShowEdit] = useState(false);
   const [noteContent, setNoteContent] = useState('');
@@ -180,7 +192,7 @@ export default function ClientDetailPage({ params }: { params: { id: string } })
 
   const handleDelete = async () => {
     if (!client) return;
-    if (!confirm(`¿Eliminar a ${client.fullName}? Esta acción eliminará también su historial de citas y notas.`)) return;
+    if (!confirm(deleteClientQuestion(client.fullName, client.bookings.length))) return;
     setDeleting(true);
     try {
       await clientsApi.remove(id);
@@ -198,8 +210,8 @@ export default function ClientDetailPage({ params }: { params: { id: string } })
   return (
     <div className="space-y-6 max-w-3xl">
       {/* Client info card */}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
-        <div className="flex items-start justify-between">
+      <div className="bg-white rounded-xl border border-brand-brown/15 p-4 md:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-gray-900">{client.fullName}</h1>
             <p className="text-sm text-gray-500 mt-0.5">{client.email}</p>
@@ -210,20 +222,31 @@ export default function ClientDetailPage({ params }: { params: { id: string } })
               </p>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {user?.role === 'ADMIN' && (
+              <button
+                onClick={() => clientsApi.downloadData(id)}
+                title="Todo lo que el estudio guarda de ella, por si lo pide"
+                className="px-3 py-1.5 text-sm border border-brand-brown/30 rounded-lg hover:bg-brand-cream/40 transition-colors"
+              >
+                Descargar sus datos
+              </button>
+            )}
             <button
               onClick={() => setShowEdit(true)}
               className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
             >
               Editar
             </button>
-            <button
-              onClick={handleDelete}
-              disabled={deleting}
-              className="px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-40"
-            >
-              {deleting ? 'Eliminando...' : 'Eliminar'}
-            </button>
+            {user?.role === 'ADMIN' && (
+              <button
+                onClick={handleDelete}
+                disabled={deleting}
+                className="px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-40"
+              >
+                {deleting ? 'Eliminando...' : 'Eliminar datos'}
+              </button>
+            )}
           </div>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -253,6 +276,8 @@ export default function ClientDetailPage({ params }: { params: { id: string } })
         </div>
       </div>
 
+      <ConsentCard key={`${client.promotionsConsent}-${client.consentFormVersion}-${client.consentFormSignedAt}`} clientId={client.id} consent={client} onSaved={load} />
+
       {/* Booking history */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200">
@@ -277,7 +302,7 @@ export default function ClientDetailPage({ params }: { params: { id: string } })
                   <td className="px-4 py-3">{b.service.name}</td>
                   <td className="px-4 py-3 text-center">
                     <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_COLOR[b.status] ?? 'bg-gray-100 text-gray-600'}`}>
-                      {b.status}
+                      {STATUS_LABEL[b.status] ?? b.status}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">${Number(b.priceCharged).toLocaleString('es-CO')}</td>

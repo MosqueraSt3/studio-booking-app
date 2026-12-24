@@ -87,7 +87,7 @@ export class ExportsService {
       'booking_id', 'date', 'start_time', 'end_time', 'weekday', 'duration_min', 'status', 'is_retouch',
       'service_id', 'service_name', 'category_name', 'staff_id', 'staff_name', 'client_id', 'client_name',
       'price_charged', 'deposit_amount', 'fine_amount', 'revenue', 'is_client_first_visit',
-      'cancellation_reason', 'created_at', 'lead_time_days',
+      'cancellation_reason', 'created_at', 'lead_time_days', 'source', 'source_code',
     ] as const;
 
     const rows = bookings.map((b) => {
@@ -118,6 +118,8 @@ export class ExportsService {
         cancellation_reason: b.cancellationReason,
         created_at: b.createdAt.toISOString(),
         lead_time_days: daysBetween(dayKey(b.createdAt), date),
+        source: b.source,
+        source_code: b.sourceCode,
       } satisfies Record<(typeof columns)[number], CsvValue>;
     });
 
@@ -130,7 +132,16 @@ export class ExportsService {
     const [clients, bookings, upcoming] = await Promise.all([
       this.prisma.user.findMany({
         where: { role: UserRole.CLIENT },
-        select: { id: true, fullName: true, createdAt: true },
+        select: {
+          id: true,
+          fullName: true,
+          createdAt: true,
+          promotionsConsent: true,
+          promotionsConsentAt: true,
+          promotionsConsentSource: true,
+          promotionsRevokedAt: true,
+          consentFormVersion: true,
+        },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.booking.findMany({
@@ -185,6 +196,8 @@ export class ExportsService {
       'follow_up_bucket',
       'has_upcoming_booking', 'cancelled_bookings', 'no_show_bookings', 'most_frequent_service',
       'is_new_in_range', 'visits_in_range', 'revenue_in_range',
+      'promotions_consent', 'promotions_consent_at', 'promotions_consent_source', 'promotions_revoked_at',
+      'consent_form_version',
     ] as const;
 
     const rows = clients.map((c) => {
@@ -219,6 +232,11 @@ export class ExportsService {
         is_new_in_range: first !== null && first >= from && first <= to,
         visits_in_range: inRange.length,
         revenue_in_range: inRange.reduce((s, v) => s + v.revenue, 0),
+        promotions_consent: c.promotionsConsent,
+        promotions_consent_at: c.promotionsConsentAt?.toISOString() ?? null,
+        promotions_consent_source: c.promotionsConsentSource,
+        promotions_revoked_at: c.promotionsRevokedAt?.toISOString() ?? null,
+        consent_form_version: c.consentFormVersion,
       } satisfies Record<(typeof columns)[number], CsvValue>;
     });
 

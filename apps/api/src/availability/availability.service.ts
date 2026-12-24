@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DAY_KEY_RE, dayEnd, dayStart, minutesOfDay } from '../common/utils/studio-time';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkCreateAvailabilityDto } from './dto/bulk-create-availability.dto';
 import { BlockSlotDto } from './dto/block-slot.dto';
@@ -8,10 +9,11 @@ export class AvailabilityService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getAvailableSlots(staffId: string, date: string, serviceId: string, durationOverride?: number) {
-    const slotDate = new Date(date + 'T12:00:00');
+    if (!DAY_KEY_RE.test(date ?? '')) throw new BadRequestException('date must be YYYY-MM-DD');
+    const slotDate = new Date(`${date}T00:00:00.000Z`); // @db.Date column
 
     const service = await this.prisma.service.findUnique({ where: { id: serviceId } });
-    if (!service) throw new NotFoundException('Service not found');
+    if (!service) throw new NotFoundException('No se encontró el servicio');
 
     const effectiveDuration = durationOverride ?? service.durationMinutes;
 
@@ -20,22 +22,17 @@ export class AvailabilityService {
       orderBy: { startTime: 'asc' },
     });
 
-    const dayStart = new Date(slotDate);
-    dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(slotDate);
-    dayEnd.setHours(23, 59, 59, 999);
-
     const bookings = await this.prisma.booking.findMany({
       where: {
         staffId,
         status: { notIn: ['CANCELLED', 'NO_SHOW'] },
-        startsAt: { gte: dayStart, lte: dayEnd },
+        startsAt: { gte: dayStart(date), lte: dayEnd(date) },
       },
     });
 
     const bookedRanges = bookings.map((b) => ({
-      start: b.startsAt.getHours() * 60 + b.startsAt.getMinutes(),
-      end: b.endsAt.getHours() * 60 + b.endsAt.getMinutes(),
+      start: minutesOfDay(b.startsAt),
+      end: minutesOfDay(b.endsAt),
     }));
 
     const STEP = 30; // minutes between slot options
@@ -106,7 +103,7 @@ export class AvailabilityService {
           created.push(slot);
         }
       }
-      current.setDate(current.getDate() + 1);
+      current.setUTCDate(current.getUTCDate() + 1);
     }
 
     return { created: created.length };
@@ -127,7 +124,7 @@ export class AvailabilityService {
 
   private async findOrFail(id: string) {
     const slot = await this.prisma.availabilitySlot.findUnique({ where: { id } });
-    if (!slot) throw new NotFoundException(`Availability slot ${id} not found`);
+    if (!slot) throw new NotFoundException('No se encontró el horario');
     return slot;
   }
 }

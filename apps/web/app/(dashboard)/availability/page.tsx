@@ -1,7 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { availabilityApi, staffApi, AvailabilitySlot, StaffMember } from '@/lib/api';
+import { localDay } from '@/lib/dates';
+import { useCallback, useEffect, useState } from 'react';
+import { LoadFailed } from '@/components/LoadFailed';
+import { useAuth } from '@/lib/auth-context';
+import { useRemote } from '@/lib/use-remote';
+import { availabilityApi, staffApi, AvailabilitySlot, StaffSummary } from '@/lib/api';
 
 function getWeekDates(anchor: Date): Date[] {
   const start = new Date(anchor);
@@ -29,8 +33,8 @@ function BulkCreateModal({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState({
-    fromDate: weekDates[0].toISOString().slice(0, 10),
-    toDate: weekDates[6].toISOString().slice(0, 10),
+    fromDate: localDay(weekDates[0]),
+    toDate: localDay(weekDates[6]),
     startTime: '09:00',
     endTime: '18:00',
     daysOfWeek: [1, 2, 3, 4, 5] as number[],
@@ -55,17 +59,17 @@ function BulkCreateModal({
       const res = await availabilityApi.bulkCreate({ staffId, ...form });
       onSaved();
       onClose();
-      alert(`${res.created} slots creados`);
+      alert(`${res.created} horarios creados`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear slots');
+      setError(err instanceof Error ? err.message : 'Error al crear los horarios');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-5">Agregar disponibilidad</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -117,7 +121,7 @@ function BulkCreateModal({
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
             <button type="submit" disabled={saving} className="px-4 py-2 text-sm bg-brand-brown text-white rounded-lg hover:brightness-90 disabled:opacity-50">
-              {saving ? 'Creando...' : 'Crear slots'}
+              {saving ? 'Creando...' : 'Crear horarios'}
             </button>
           </div>
         </form>
@@ -129,29 +133,28 @@ function BulkCreateModal({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AvailabilityPage() {
-  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const { user } = useAuth();
+  const canEdit = user?.role === 'ADMIN';
+  const [staffList, setStaffList] = useState<StaffSummary[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [anchor, setAnchor] = useState(new Date());
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
   const [showBulk, setShowBulk] = useState(false);
 
   const weekDates = getWeekDates(anchor);
 
   useEffect(() => {
-    staffApi.list().then((list) => {
+    staffApi.directory().then((list) => {
       setStaffList(list);
       if (list.length > 0) setSelectedStaffId(list[0].id);
     });
   }, []);
 
-  const reload = () => {
-    if (!selectedStaffId) return;
-    const from = weekDates[0].toISOString().slice(0, 10);
-    const to = weekDates[6].toISOString().slice(0, 10);
-    availabilityApi.getAdmin(selectedStaffId, from, to).then(setSlots);
-  };
-
-  useEffect(() => { reload(); }, [anchor, selectedStaffId]);
+  const load = useCallback(async () => {
+    if (!selectedStaffId) return [];
+    const week = getWeekDates(anchor);
+    return availabilityApi.getAdmin(selectedStaffId, localDay(week[0]), localDay(week[6]));
+  }, [anchor, selectedStaffId]);
+  const { data: slots, failed, reload } = useRemote<AvailabilitySlot[]>(load, []);
 
   const shift = (days: number) => {
     const d = new Date(anchor);
@@ -165,21 +168,22 @@ export default function AvailabilityPage() {
   };
 
   const deleteSlot = async (slot: AvailabilitySlot) => {
+    if (!confirm(`¿Eliminar el horario de ${slot.startTime} a ${slot.endTime}?`)) return;
     await availabilityApi.delete(slot.id);
     reload();
   };
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-xl font-bold text-gray-900">Disponibilidad</h1>
-        <div className="flex items-center gap-2">
-          {selectedStaffId && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && selectedStaffId && (
             <button
               onClick={() => setShowBulk(true)}
               className="px-3 py-1.5 text-sm bg-brand-brown text-white rounded-lg hover:brightness-90 transition-colors"
             >
-              + Agregar slots
+              + Agregar horarios
             </button>
           )}
           <button onClick={() => shift(-7)} className="px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
@@ -193,7 +197,7 @@ export default function AvailabilityPage() {
 
       {staffList.length === 0 ? (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
-          No hay miembros de staff. Crea uno en la sección <strong>Staff</strong>.
+          No hay profesionales. Crea una en la sección <strong>Equipo</strong>.
         </div>
       ) : (
         <>
@@ -213,8 +217,14 @@ export default function AvailabilityPage() {
             ))}
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="grid grid-cols-7 border-b border-gray-200">
+          {failed && (
+            <div className="mb-4">
+              <LoadFailed what="los horarios" onRetry={reload} />
+            </div>
+          )}
+
+          <div className="bg-brand-white rounded-xl border border-brand-brown/15 overflow-x-auto">
+            <div className="min-w-[640px] grid grid-cols-7 border-b border-brand-brown/15">
               {weekDates.map((d, i) => (
                 <div key={i} className="py-3 text-center border-r border-gray-100 last:border-0">
                   <p className="text-xs text-gray-400">{DAY_LABELS[d.getDay()]}</p>
@@ -223,7 +233,7 @@ export default function AvailabilityPage() {
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 min-h-[300px]">
+            <div className="min-w-[640px] grid grid-cols-7 min-h-[300px]">
               {weekDates.map((d, di) => {
                 const daySlots = slots.filter(
                   (s) => s.slotDate.slice(0, 10) === d.toLocaleDateString('en-CA'),
@@ -237,22 +247,23 @@ export default function AvailabilityPage() {
                         <div key={slot.id} className="group relative">
                           <button
                             onClick={() => toggleBlock(slot)}
-                            title={slot.isBlocked ? `Bloqueado: ${slot.blockReason ?? ''}` : 'Clic para bloquear'}
+                            disabled={!canEdit}
+                            title={slot.isBlocked ? `Bloqueado: ${slot.blockReason ?? ''}` : canEdit ? 'Clic para bloquear' : 'Disponible'}
                             className={`w-full text-xs py-1.5 rounded text-center transition-colors ${
                               slot.isBlocked
-                                ? 'bg-red-100 text-red-600 hover:bg-red-200'
-                                : 'bg-green-100 text-green-700 hover:bg-green-200'
+                                ? 'bg-red-100 text-red-600 enabled:hover:bg-red-200'
+                                : 'bg-green-100 text-green-700 enabled:hover:bg-green-200'
                             }`}
                           >
                             {slot.startTime}–{slot.endTime}
                           </button>
-                          <button
+                          {canEdit && <button
                             onClick={() => deleteSlot(slot)}
-                            title="Eliminar slot"
-                            className="absolute -top-1 -right-1 hidden group-hover:flex w-4 h-4 bg-gray-500 text-white rounded-full text-xs items-center justify-center hover:bg-red-500 transition-colors leading-none"
+                            title="Eliminar horario"
+                            className="absolute -top-1 -right-1 flex md:hidden md:group-hover:flex w-5 h-5 md:w-4 md:h-4 bg-brand-brown text-white rounded-full text-xs items-center justify-center hover:bg-brand-black transition-colors leading-none"
                           >
                             ×
-                          </button>
+                          </button>}
                         </div>
                       ))
                     )}
@@ -263,7 +274,9 @@ export default function AvailabilityPage() {
           </div>
 
           <p className="text-xs text-gray-400 mt-2">
-            Clic en un slot para bloquearlo/desbloquearlo · Pasa el cursor y usa × para eliminarlo
+            {canEdit
+              ? 'Toca un horario para bloquearlo o desbloquearlo. Con × lo eliminas.'
+              : 'Verde: disponible. Rojo: bloqueado. Los cambios los hace la administración.'}
           </p>
         </>
       )}

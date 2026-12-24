@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { statsApi, type ClientActivity, type FollowUpBucket } from '@/lib/api';
+import { contactsApi, statsApi, type ClientActivity, type ContactSetup, type FollowUpBucket } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { ContactModal, TemplatesModal, type ContactClient } from '@/components/ContactModal';
 import { ExportMenu, type ExportOption } from '@/components/ExportMenu';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -31,7 +33,7 @@ const formatDay = (key: string) => {
 
 const CLIENT_EXPORTS: ExportOption[] = [
   { dataset: 'clients', label: 'Clientas', description: 'Una fila por clienta: métricas históricas + del rango, seguimiento' },
-  { dataset: 'bookings', label: 'Citas', description: 'Una fila por cita del rango, con servicio, staff y valores' },
+  { dataset: 'bookings', label: 'Citas', description: 'Una fila por cita del rango, con servicio, profesional y valores' },
 ];
 
 type Period = 'this_month' | 'last_month' | 'last_3_months' | 'this_year';
@@ -57,14 +59,6 @@ const periodRange = (period: Period) => {
     case 'this_year':
       return { from: toKey(new Date(y, 0, 1)), to: toKey(new Date(y, 11, 31)) };
   }
-};
-
-// Colombian mobile numbers are stored without country code
-const whatsappUrl = (phone: string, name: string) => {
-  let digits = phone.replace(/\D/g, '');
-  if (digits.length === 10 && digits.startsWith('3')) digits = `57${digits}`;
-  const text = encodeURIComponent(`Hola ${name.split(' ')[0]}! Te escribimos de Natalia Vásquez Studio`);
-  return `https://wa.me/${digits}?text=${text}`;
 };
 
 const BUCKETS: Array<{ key: FollowUpBucket; label: string; badge: string }> = [
@@ -209,11 +203,26 @@ const Loyalty = ({ loyalty }: { loyalty: ClientActivity['loyalty'] }) => {
 const FollowUpList = ({
   followUp,
   thresholds,
+  onContacted,
 }: {
   followUp: ClientActivity['followUp'];
   thresholds: ClientActivity['thresholds'];
+  onContacted: () => void;
 }) => {
   const [bucket, setBucket] = useState<FollowUpBucket>('due');
+  const { user } = useAuth();
+  const [setup, setSetup] = useState<ContactSetup | null>(null);
+  const [writing, setWriting] = useState<ContactClient | null>(null);
+  const [editingTexts, setEditingTexts] = useState(false);
+  // Asked again each time: the hours may have changed since the page loaded
+  const openContact = async (client: ContactClient) => {
+    setSetup(await contactsApi.setup());
+    setWriting(client);
+  };
+  const openTemplates = async () => {
+    setSetup(await contactsApi.setup());
+    setEditingTexts(true);
+  };
   const rows = followUp.filter((f) => f.bucket === bucket);
   const ranges: Record<FollowUpBucket, string> = {
     due: 'pasó su ciclo',
@@ -223,6 +232,13 @@ const FollowUpList = ({
 
   return (
     <div>
+      {user?.role === 'ADMIN' && (
+        <div className="flex justify-end -mt-2 mb-3">
+          <button onClick={() => void openTemplates()} className="text-xs text-brand-brown underline">
+            Editar mensajes
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 mb-4">
         {BUCKETS.map((b) => {
           const count = followUp.filter((f) => f.bucket === b.key).length;
@@ -258,6 +274,12 @@ const FollowUpList = ({
                   Ciclo
                 </th>
                 <th className="text-right py-2 px-2 font-medium">Visitas</th>
+                <th
+                  className="text-left py-2 px-2 font-medium"
+                  title="Qué se le puede enviar según su autorización (Ley 1581)"
+                >
+                  Contacto
+                </th>
                 <th className="text-right py-2 pl-2 font-medium" />
               </tr>
             </thead>
@@ -265,7 +287,7 @@ const FollowUpList = ({
               {rows.map((f) => (
                 <tr key={f.id} className="border-b border-brand-brown/5 hover:bg-brand-cream/20">
                   <td className="py-2 pr-3">
-                    <Link href={`/clients/${f.id}`} className="text-brand-black hover:text-brand-brown hover:underline">
+                    <Link prefetch={false} href={`/clients/${f.id}`} className="text-brand-black hover:text-brand-brown hover:underline">
                       {f.name}
                     </Link>
                   </td>
@@ -274,16 +296,32 @@ const FollowUpList = ({
                   <td className="py-2 px-2 text-right font-medium text-brand-black">{f.daysSince}</td>
                   <td className="py-2 px-2 text-right text-brand-black/60">{f.cycleDays}</td>
                   <td className="py-2 px-2 text-right text-brand-black/60">{f.totalVisits}</td>
+                  <td className="py-2 px-2 whitespace-nowrap">
+                    {f.promotions ? (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-brand-brown text-brand-white">Promociones</span>
+                    ) : f.consentForm ? (
+                      <span className="text-xs px-2 py-0.5 rounded-full border border-brand-brown/30 text-brand-brown">
+                        Solo recordatorio
+                      </span>
+                    ) : f.permissionAskedAt ? (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-brand-cream text-brand-black/60">Permiso ya pedido</span>
+                    ) : (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-brand-cream text-brand-black/60">Pedir permiso</span>
+                    )}
+                    {f.lastContactAt && (
+                      <span className="block text-[11px] text-brand-black/50 mt-0.5">
+                        Escrita el {new Date(f.lastContactAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-2 pl-2 text-right">
                     {f.phone ? (
-                      <a
-                        href={whatsappUrl(f.phone, f.name)}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <button
+                        onClick={() => void openContact({ ...f, phone: f.phone! })}
                         className="text-xs px-2.5 py-1 rounded-lg border border-brand-brown/20 text-brand-brown hover:bg-brand-cream/50 whitespace-nowrap"
                       >
                         WhatsApp
-                      </a>
+                      </button>
                     ) : (
                       <span className="text-xs text-brand-black/30">Sin teléfono</span>
                     )}
@@ -298,6 +336,15 @@ const FollowUpList = ({
         Clientas sin cita futura agendada, según días desde su última visita completada. El ciclo es el retoque del
         servicio de esa visita (Servicios → Retoque cada); si no tiene, {thresholds.defaultCycle} días.
       </p>
+      <p className="text-xs text-brand-black/40 mt-1">
+        Contacto: ofertas solo a quien autorizó promociones; a quien firmó el consentimiento, el recordatorio de
+        retoque; al resto, solo pedir permiso, una vez. Las promociones y el permiso, solo de lunes a viernes de 7 a. m. a
+        7 p. m. y sábados de 8 a. m. a 3 p. m., sin festivos (Ley 2300 de 2023). Cada mensaje queda registrado.
+      </p>
+      {writing && setup && (
+        <ContactModal client={writing} setup={setup} onClose={() => setWriting(null)} onSent={onContacted} />
+      )}
+      {editingTexts && setup && <TemplatesModal setup={setup} onClose={() => setEditingTexts(false)} onSaved={() => undefined} />}
     </div>
   );
 };
@@ -325,7 +372,7 @@ const TopClients = ({ rows }: { rows: ClientActivity['topClients'] }) => {
             <tr key={c.id} className="border-b border-brand-brown/5 hover:bg-brand-cream/20">
               <td className="py-2 pr-3 text-brand-black/40">{i + 1}</td>
               <td className="py-2 px-2">
-                <Link href={`/clients/${c.id}`} className="text-brand-black hover:text-brand-brown hover:underline">
+                <Link prefetch={false} href={`/clients/${c.id}`} className="text-brand-black hover:text-brand-brown hover:underline">
                   {c.name}
                 </Link>
                 {c.isNew && (
@@ -350,6 +397,7 @@ export default function ClientActivityPage() {
   const [data, setData] = useState<ClientActivity | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
 
   const range = useMemo(() => periodRange(period), [period]);
 
@@ -361,7 +409,7 @@ export default function ClientActivityPage() {
       .then(setData)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Error cargando datos'))
       .finally(() => setLoading(false));
-  }, [range]);
+  }, [range, refresh]);
 
   const s = data?.summary;
 
@@ -451,7 +499,7 @@ export default function ClientActivityPage() {
           </div>
 
           <Card title="Por contactar">
-            <FollowUpList followUp={data.followUp} thresholds={data.thresholds} />
+            <FollowUpList followUp={data.followUp} thresholds={data.thresholds} onContacted={() => setRefresh((n) => n + 1)} />
           </Card>
 
           <Card title="Top clientas del periodo">

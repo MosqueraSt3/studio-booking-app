@@ -12,6 +12,32 @@ export enum BookingStatus {
   NO_SHOW = 'NO_SHOW',
 }
 
+export enum ConsentSource {
+  CONSENTIMIENTO_FISICO = 'CONSENTIMIENTO_FISICO',
+  WHATSAPP = 'WHATSAPP',
+  ENCUESTA = 'ENCUESTA',
+}
+
+export enum ContactType {
+  REMINDER = 'REMINDER',
+  PERMISSION = 'PERMISSION',
+  OFFER = 'OFFER',
+}
+
+export enum BookingSource {
+  INSTAGRAM_VIDEO = 'INSTAGRAM_VIDEO',
+  INSTAGRAM_OTHER = 'INSTAGRAM_OTHER',
+  TIKTOK = 'TIKTOK',
+  FACEBOOK = 'FACEBOOK',
+  WEBSITE = 'WEBSITE',
+  WHATSAPP_STATUS = 'WHATSAPP_STATUS',
+  REFERRAL = 'REFERRAL',
+  GOOGLE = 'GOOGLE',
+  WALK_IN = 'WALK_IN',
+  RETURNING = 'RETURNING',
+  OTHER = 'OTHER',
+}
+
 export enum ReminderChannel {
   WHATSAPP = 'WHATSAPP',
   EMAIL = 'EMAIL',

@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { dayEnd, dayKey, dayStart } from '../common/utils/studio-time';
 import { PrismaService } from '../prisma/prisma.service';
+import type { Fortnight } from './pockets';
 
 type FullReport = Awaited<ReturnType<FinanceService['loadReport']>>;
 
@@ -12,6 +14,58 @@ const periodKey = (p: { year: number; month: number; period: number }) =>
 @Injectable()
 export class FinanceService {
   constructor(private readonly prisma: PrismaService) {}
+
+  // ── Own income ─────────────────────────────────────────────────────────────
+
+  /** The signed-in professional's income per fortnight of a year, and her commission. Nothing about anyone else. */
+  async myIncome(userId: string, year: number) {
+    const staff = await this.prisma.staff.findUnique({
+      where: { userId },
+      select: { id: true, isPartner: true, commissionPct: true },
+    });
+    if (!staff) {
+      return { year, isPartner: false, commissionPct: 0, total: 0, totalPayment: 0, periods: [] };
+    }
+
+    const entries = await this.prisma.dailyIncome.findMany({
+      where: { staffId: staff.id, report: { year } },
+      select: { date: true, amount: true, report: { select: { month: true, period: true } } },
+      orderBy: { date: 'asc' },
+    });
+
+    const commissionPct = Number(staff.commissionPct ?? 0);
+    const periods = new Map<
+      number,
+      { month: number; period: number; total: number; days: Array<{ date: string; amount: number }> }
+    >();
+    for (const e of entries) {
+      const key = e.report.month * 10 + e.report.period;
+      if (!periods.has(key)) {
+        periods.set(key, { month: e.report.month, period: e.report.period, total: 0, days: [] });
+      }
+      const p = periods.get(key)!;
+      const amount = Number(e.amount);
+      p.total += amount;
+      p.days.push({ date: e.date.toISOString().slice(0, 10), amount });
+    }
+
+    // Same rounding as calculateSummary's staffPayments; partners are not paid a commission.
+    const rows = [...periods.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, p]) => ({
+        ...p,
+        payment: staff.isPartner ? null : Math.round(p.total * (commissionPct / 100)),
+      }));
+
+    return {
+      year,
+      isPartner: staff.isPartner,
+      commissionPct,
+      total: rows.reduce((s, p) => s + p.total, 0),
+      totalPayment: rows.reduce((s, p) => s + (p.payment ?? 0), 0),
+      periods: rows,
+    };
+  }
 
   // ── Reports ────────────────────────────────────────────────────────────────
 
@@ -53,21 +107,20 @@ export class FinanceService {
   }
 
   /**
-   * Copies the fixed expenses of the closest earlier period that has any into this one.
+   * Copies the fixed expenses of the same fortnight (1st or 2nd) of the closest earlier month that has
+   * any: each fortnight pays different fixed expenses, so the 1st of December copies the 1st of November.
+   * With no such fortnight nothing is copied (empty is better than wrong).
    * Runs once per report: afterwards the user edits, adds or removes them freely.
    */
   private async carryOverExpenses(report: { id: string; year: number; month: number; period: number }) {
     const { year, month, period } = report;
     const source = await this.prisma.financialReport.findFirst({
       where: {
+        period,
         expenses: { some: {} },
-        OR: [
-          { year: { lt: year } },
-          { year, month: { lt: month } },
-          { year, month, period: { lt: period } },
-        ],
+        OR: [{ year: { lt: year } }, { year, month: { lt: month } }],
       },
-      orderBy: [{ year: 'desc' }, { month: 'desc' }, { period: 'desc' }],
+      orderBy: [{ year: 'desc' }, { month: 'desc' }],
       include: { expenses: { orderBy: { id: 'asc' } } },
     });
 
@@ -81,7 +134,7 @@ export class FinanceService {
 
   async updateNotes(id: string, notes: string) {
     const report = await this.prisma.financialReport.findUnique({ where: { id } });
-    if (!report) throw new NotFoundException('Report not found');
+    if (!report) throw new NotFoundException('No se encontró el reporte');
     await this.prisma.financialReport.update({ where: { id }, data: { notes } });
     return this.withSummary((await this.loadReport({ id }))!);
   }
@@ -93,7 +146,7 @@ export class FinanceService {
     entries: Array<{ staffId: string; date: string; amount: number }>,
   ) {
     const report = await this.prisma.financialReport.findUnique({ where: { id: reportId } });
-    if (!report) throw new NotFoundException('Report not found');
+    if (!report) throw new NotFoundException('No se encontró el reporte');
 
     await this.prisma.$transaction(
       entries.map((e) =>
@@ -126,7 +179,7 @@ export class FinanceService {
     expenses: Array<{ name: string; amount: number }>,
   ) {
     const report = await this.prisma.financialReport.findUnique({ where: { id: reportId } });
-    if (!report) throw new NotFoundException('Report not found');
+    if (!report) throw new NotFoundException('No se encontró el reporte');
 
     await this.prisma.$transaction([
       this.prisma.reportExpense.deleteMany({ where: { reportId } }),
@@ -151,10 +204,12 @@ export class FinanceService {
       suppliesDeductions?: number;
       ownerDeductions?: number;
       ownerCarryForward?: number;
+      staffPaid?: boolean;
+      ownerWithdrawn?: number;
     },
   ) {
     const report = await this.prisma.financialReport.findUnique({ where: { id: reportId } });
-    if (!report) throw new NotFoundException('Report not found');
+    if (!report) throw new NotFoundException('No se encontró el reporte');
 
     await this.prisma.reportConfig.upsert({
       where: { reportId },
@@ -168,10 +223,10 @@ export class FinanceService {
   // ── Bookings preview ──────────────────────────────────────────────────────
 
   async bookingsPreview(year: number, month: number, period: number) {
-    const startDay = period === 1 ? 1 : 16;
-    const endDay = period === 1 ? 15 : new Date(year, month, 0).getDate();
-    const from = new Date(year, month - 1, startDay, 0, 0, 0);
-    const to = new Date(year, month - 1, endDay, 23, 59, 59, 999);
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const from = dayStart(`${monthKey}-${period === 1 ? '01' : '16'}`);
+    const to = dayEnd(`${monthKey}-${period === 1 ? 15 : lastDay}`);
 
     const bookings = await this.prisma.booking.findMany({
       where: { status: 'COMPLETED', startsAt: { gte: from, lte: to } },
@@ -180,7 +235,7 @@ export class FinanceService {
 
     const result: Record<string, Record<string, number>> = {};
     for (const b of bookings) {
-      const dateKey = b.startsAt.toISOString().slice(0, 10);
+      const dateKey = dayKey(b.startsAt);
       if (!result[dateKey]) result[dateKey] = {};
       result[dateKey][b.staffId] = (result[dateKey][b.staffId] ?? 0) + Number(b.priceCharged) + Number(b.fineAmount);
     }
@@ -315,6 +370,52 @@ export class FinanceService {
         }))
         .sort((a, b) => b.total - a.total),
     };
+  }
+
+  /**
+   * What the fortnightly reports say about one month, to help fill in its balance sheet:
+   * the net result, what the team earned and the supplies fund at the end of the month.
+   */
+  async monthResult(year: number, month: number) {
+    const reports = (await this.loadReportsForYear(year)).filter((r) => r.month === month);
+    let net = 0;
+    let staffPayments = 0;
+    let suppliesFund: number | null = null;
+    for (const report of reports.sort((a, b) => a.period - b.period)) {
+      const s = this.calculateSummary(report);
+      if (!this.hasRealData(report, s)) continue;
+      net += s.totalNeto;
+      staffPayments += s.totalStaffPayments;
+      suppliesFund = s.suppliesFinal;
+    }
+    return { net, staffPayments, suppliesFund };
+  }
+
+  /**
+   * Every fortnight with real data between two years, with what went into each pocket
+   * and whether its commissions were paid. Feeds the pockets of the balance sheet.
+   */
+  async fortnights(fromYear: number, toYear: number): Promise<Fortnight[]> {
+    const reports = await this.loadReportsForYears(fromYear, toYear);
+    return reports.flatMap((report) => {
+      const s = this.calculateSummary(report);
+      if (!this.hasRealData(report, s)) return [];
+      const lastDay = report.period === 1 ? 15 : new Date(Date.UTC(report.year, report.month, 0)).getUTCDate();
+      return [
+        {
+          end: `${report.year}-${String(report.month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+          savings: s.savings,
+          reinvestment: s.reinvestment,
+          suppliesAllocation: s.suppliesAllocation,
+          suppliesDeductions: s.suppliesDeductions,
+          ownerSalaryBase: s.ownerSalaryBase,
+          ownerDeductions: s.ownerDeductions,
+          ownerWithdrawn: Number(report.config?.ownerWithdrawn ?? 0),
+          staffPayments: s.totalStaffPayments,
+          staffPaid: report.config?.staffPaid ?? false,
+        },
+      ];
+    });
   }
 
   // ── Export support ────────────────────────────────────────────────────────

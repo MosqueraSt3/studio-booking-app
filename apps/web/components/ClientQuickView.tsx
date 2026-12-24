@@ -109,7 +109,7 @@ export const ClientQuickView = ({ clientId }: { clientId: string }) => {
               <p className="font-medium">{client.phone ?? '—'}</p>
             </div>
             <div className="min-w-0">
-              <p className="text-xs text-gray-400">Email</p>
+              <p className="text-xs text-gray-400">Correo</p>
               <p className="font-medium truncate">{client.email}</p>
             </div>
             <div>
