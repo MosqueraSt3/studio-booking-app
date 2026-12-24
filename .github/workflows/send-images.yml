@@ -1,0 +1,54 @@
+# Builds the production images on GitHub and loads them onto the server, so publishing does not depend on the
+# studio's internet. Started by deploy/publish.sh, which then backs up and starts them from the Mac (docs/deploy.md).
+name: Send images to the server
+run-name: Images of ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_domain: { description: "APP_DOMAIN of the server's deploy/.env", required: true, type: string }
+      api_domain: { description: "API_DOMAIN of the server's deploy/.env", required: true, type: string }
+      google_review_url: { description: "NEXT_PUBLIC_GOOGLE_REVIEW_URL, if any", required: false, type: string, default: "" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: send-images
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: github.ref == 'refs/heads/main' # only what was accepted
+    runs-on: ubuntu-latest # same platform as the server (linux/amd64)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Build for the server
+        env:
+          APP_DOMAIN: ${{ inputs.app_domain }}
+          API_DOMAIN: ${{ inputs.api_domain }}
+          NEXT_PUBLIC_GOOGLE_REVIEW_URL: ${{ inputs.google_review_url }}
+          POSTGRES_PASSWORD: unused # required by the compose file, not used to build
+          JWT_SECRET: unused
+        run: |
+          domain='^[a-z0-9.-]+$'
+          [[ "$APP_DOMAIN" =~ $domain && "$API_DOMAIN" =~ $domain ]] || { echo "Not a domain"; exit 1; }
+          [[ -z "$NEXT_PUBLIC_GOOGLE_REVIEW_URL" || "$NEXT_PUBLIC_GOOGLE_REVIEW_URL" == https://* ]] || { echo "Not an https link"; exit 1; }
+          docker compose -f docker-compose.prod.yml build
+
+      # The key can only run deploy/receive-images.sh on the server: load images, nothing else
+      - name: Load them on the server
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+        run: |
+          set -o pipefail
+          install -m 700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/deploy)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          docker save nvstudio-migrate nvstudio-api nvstudio-web | gzip \
+            | ssh -i ~/.ssh/deploy -o BatchMode=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=6 "root@$HOST"
+          rm -f ~/.ssh/deploy

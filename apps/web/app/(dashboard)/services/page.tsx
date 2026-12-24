@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useAuth } from '@/lib/auth-context';
 import { servicesApi, ServiceCategory, ServiceItem } from '@/lib/api';
 
 // ─── Service Modal ────────────────────────────────────────────────────────────
@@ -14,6 +15,7 @@ interface ServiceFormData {
   retouchIntervalDays: string;
   categoryId: string;
   requiresPatchTest: boolean;
+  showOnWeb: boolean;
 }
 
 function ServiceModal({
@@ -36,6 +38,7 @@ function ServiceModal({
     retouchIntervalDays: initial?.retouchIntervalDays != null ? String(initial.retouchIntervalDays) : '',
     categoryId: initial?.categoryId ?? categories[0]?.id ?? '',
     requiresPatchTest: initial?.requiresPatchTest ?? false,
+    showOnWeb: initial?.showOnWeb ?? true,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -55,6 +58,7 @@ function ServiceModal({
         retouchIntervalDays: form.retouchIntervalDays !== '' ? Number(form.retouchIntervalDays) : null,
         categoryId: form.categoryId,
         requiresPatchTest: form.requiresPatchTest,
+        showOnWeb: form.showOnWeb,
       };
       if (initial) {
         await servicesApi.update(initial.id, body);
@@ -71,8 +75,8 @@ function ServiceModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-5">{initial ? 'Editar servicio' : 'Nuevo servicio'}</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -99,12 +103,16 @@ function ServiceModal({
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Descripción</label>
-            <input
+            <label htmlFor="description" className="block text-sm font-medium text-brand-black/80 mb-1">Descripción</label>
+            <textarea
+              id="description"
+              rows={3}
+              maxLength={1000}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
+              className="w-full border border-brand-brown/30 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
             />
+            <p className="text-xs text-brand-black/40 mt-1">Es la que ven las clientas en la página web.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -170,6 +178,18 @@ function ServiceModal({
             />
             <label htmlFor="patchTest" className="text-sm text-gray-700">Requiere patch test</label>
           </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="showOnWeb"
+              checked={form.showOnWeb}
+              onChange={(e) => setForm({ ...form, showOnWeb: e.target.checked })}
+              className="rounded border-brand-brown/30 text-brand-brown"
+            />
+            <label htmlFor="showOnWeb" className="text-sm text-brand-black/80">
+              Mostrar en la página web <span className="text-brand-black/40">(con su precio, si está activo)</span>
+            </label>
+          </div>
           {error && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50">
@@ -223,7 +243,7 @@ function CategoryModal({
     name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-5">{initial ? 'Editar sección' : 'Nueva sección'}</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -238,7 +258,7 @@ function CategoryModal({
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Slug *</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Identificador (se crea solo) *</label>
             <input
               required
               value={form.slug}
@@ -268,6 +288,8 @@ interface EditingService extends ServiceItem {
 }
 
 export default function ServicesPage() {
+  const { user } = useAuth();
+  const canEdit = user?.role === 'ADMIN';
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [showServiceModal, setShowServiceModal] = useState(false);
@@ -316,9 +338,9 @@ export default function ServicesPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-xl font-bold text-gray-900">Servicios</h1>
-        <div className="flex gap-2">
+        {canEdit && <div className="flex gap-2">
           <button
             onClick={() => { setEditingCategory(null); setShowCategoryModal(true); }}
             className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
@@ -331,7 +353,7 @@ export default function ServicesPage() {
           >
             + Nuevo servicio
           </button>
-        </div>
+        </div>}
       </div>
 
       <div className="space-y-6">
@@ -340,9 +362,9 @@ export default function ServicesPage() {
         )}
         {categories.map((cat) => (
           <div key={cat.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="px-6 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+            <div className="px-4 md:px-6 py-3 bg-brand-cream/40 border-b border-brand-brown/15 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold text-gray-700">{cat.name}</h2>
-              <div className="flex gap-2">
+              {canEdit && <div className="flex gap-2">
                 <button
                   onClick={() => { setEditingCategory({ id: cat.id, name: cat.name, slug: cat.slug }); setShowCategoryModal(true); }}
                   className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded px-2 py-1 transition-colors"
@@ -356,16 +378,16 @@ export default function ServicesPage() {
                 >
                   Eliminar sección
                 </button>
-              </div>
+              </div>}
             </div>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100">
                   <th className="text-left px-4 py-2.5 text-xs text-gray-400 font-semibold uppercase">Nombre</th>
-                  <th className="text-center px-4 py-2.5 text-xs text-gray-400 font-semibold uppercase">Duración</th>
+                  <th className="hidden md:table-cell text-center px-4 py-2.5 text-xs text-brand-black/50 font-semibold uppercase">Duración</th>
                   <th className="text-right px-4 py-2.5 text-xs text-gray-400 font-semibold uppercase">Precio</th>
-                  <th className="text-right px-4 py-2.5 text-xs text-gray-400 font-semibold uppercase">Retoque</th>
-                  <th className="text-right px-4 py-2.5 text-xs text-brand-black/40 font-semibold uppercase">Ciclo</th>
+                  <th className="hidden md:table-cell text-right px-4 py-2.5 text-xs text-brand-black/50 font-semibold uppercase">Retoque</th>
+                  <th className="hidden md:table-cell text-right px-4 py-2.5 text-xs text-brand-black/40 font-semibold uppercase">Ciclo</th>
                   <th className="text-center px-4 py-2.5 text-xs text-gray-400 font-semibold uppercase">Estado</th>
                   <th className="px-4 py-2.5" />
                 </tr>
@@ -380,20 +402,27 @@ export default function ServicesPage() {
                     <tr key={s.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
                       <td className="px-4 py-3">
                         <p className="font-medium text-gray-900">{s.name}</p>
-                        {s.description && <p className="text-xs text-gray-400 mt-0.5">{s.description}</p>}
+                        {!s.showOnWeb && <p className="text-xs text-brand-black/50">No sale en la página web</p>}
+                        <p className="md:hidden text-xs text-brand-black/60">
+                          {s.durationMinutes} min
+                          {s.retouchPrice != null && ` · Retoque $${Number(s.retouchPrice).toLocaleString('es-CO')}`}
+                        </p>
+                        {s.description && <p className="hidden md:block text-xs text-brand-black/50 mt-0.5">{s.description}</p>}
                       </td>
-                      <td className="px-4 py-3 text-center text-gray-600">{s.durationMinutes} min</td>
+                      <td className="hidden md:table-cell px-4 py-3 text-center text-brand-black/70">{s.durationMinutes} min</td>
                       <td className="px-4 py-3 text-right font-medium text-gray-900">
                         ${Number(s.price).toLocaleString('es-CO')}
                       </td>
-                      <td className="px-4 py-3 text-right text-gray-600">
+                      <td className="hidden md:table-cell px-4 py-3 text-right text-brand-black/70">
                         {s.retouchPrice != null ? `$${Number(s.retouchPrice).toLocaleString('es-CO')}` : '—'}
                       </td>
-                      <td className="px-4 py-3 text-right text-brand-black/60">
+                      <td className="hidden md:table-cell px-4 py-3 text-right text-brand-black/60">
                         {s.retouchIntervalDays != null ? `${s.retouchIntervalDays} días` : '—'}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {s.isActive ? (
+                        {!canEdit ? (
+                          <span className="text-xs text-brand-black/60">{s.isActive ? 'Activo' : 'Inactivo'}</span>
+                        ) : s.isActive ? (
                           <button
                             onClick={() => toggle(s.id)}
                             title="Haz clic para desactivar"
@@ -413,7 +442,7 @@ export default function ServicesPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                        {canEdit && <div className="flex flex-col items-end gap-3 md:flex-row md:items-center md:justify-end md:gap-2">
                           <button
                             onClick={() => { setEditingService({ ...s, categoryId: cat.id }); setShowServiceModal(true); }}
                             className="text-xs text-gray-400 hover:text-gray-700 transition-colors"
@@ -427,7 +456,7 @@ export default function ServicesPage() {
                           >
                             Eliminar
                           </button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   ))

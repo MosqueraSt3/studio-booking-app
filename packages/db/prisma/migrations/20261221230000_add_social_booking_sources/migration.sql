@@ -1,0 +1,4 @@
+-- AlterEnum
+ALTER TYPE "BookingSource" ADD VALUE 'TIKTOK';
+ALTER TYPE "BookingSource" ADD VALUE 'FACEBOOK';
+ALTER TYPE "BookingSource" ADD VALUE 'WEBSITE';

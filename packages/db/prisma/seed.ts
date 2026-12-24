@@ -4,10 +4,15 @@ import * as bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
+  // Example data: never against the published database
+  if (process.env.NODE_ENV === 'production') throw new Error('The seed does not run in production.');
+  const password = process.env.SEED_ADMIN_PASSWORD ?? '';
+  if (password.length < 12) throw new Error('Set SEED_ADMIN_PASSWORD (12 characters or more).');
+
   console.log('Seeding database...');
 
   // Admin user
-  const passwordHash = await bcrypt.hash('Admin123!', 12);
+  const passwordHash = await bcrypt.hash(password, 12);
   const admin = await prisma.user.upsert({
     where: { email: 'admin@lashesstudio.com' },
     update: {},
@@ -197,7 +202,7 @@ async function main() {
   }
 
   console.log('Seed complete.');
-  console.log(`Admin: admin@lashesstudio.com / Admin123!`);
+  console.log(`Admin: admin@lashesstudio.com, with the password in SEED_ADMIN_PASSWORD`);
 }
 
 main()

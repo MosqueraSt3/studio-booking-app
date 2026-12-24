@@ -48,4 +48,9 @@ export class CreateServiceDto {
   @IsBoolean()
   @IsOptional()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ description: 'Listed on the landing page when it is also active.' })
+  @IsBoolean()
+  @IsOptional()
+  showOnWeb?: boolean;
 }

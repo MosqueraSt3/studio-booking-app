@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function SurveyPage({ params }: { params: { token: string } }) {
-  return <SurveyForm token={params.token} />;
+export default async function SurveyPage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  return <SurveyForm token={token} />;
 }

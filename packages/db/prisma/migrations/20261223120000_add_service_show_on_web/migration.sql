@@ -1,0 +1,1 @@
+ALTER TABLE "services" ADD COLUMN "show_on_web" BOOLEAN NOT NULL DEFAULT true;

@@ -13,6 +13,9 @@ interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   initializing: boolean;
+  /** The app could not be reached, so we do not know yet whether there is a session. */
+  offline: boolean;
+  retry: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -23,19 +26,33 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [initializing, setInitializing] = useState(true);
 
-  useEffect(() => {
-    authApi.silentRefresh().then((data) => {
-      if (data) {
-        setUser(data.user);
+  const [offline, setOffline] = useState(false);
+
+  const restore = useCallback(async () => {
+    setInitializing(true);
+    try {
+      const session = await authApi.refresh();
+      setOffline(false);
+      if (session) {
+        setUser(session.user);
         document.cookie = 'logged_in=1; path=/; max-age=604800; SameSite=Lax';
       }
-    }).finally(() => setInitializing(false));
+    } catch {
+      setOffline(true);
+    } finally {
+      setInitializing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void restore();
+  }, [restore]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login({ email, password });
     setAccessToken(res.accessToken);
     setUser(res.user);
+    setOffline(false);
   }, []);
 
   const logout = useCallback(async () => {
@@ -46,7 +63,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, initializing, login, logout }}>
+    <AuthContext.Provider value={{ user, initializing, offline, retry: restore, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

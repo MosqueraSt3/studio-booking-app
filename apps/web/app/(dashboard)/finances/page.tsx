@@ -1,5 +1,6 @@
 'use client';
 
+import { localDay } from '@/lib/dates';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { financeApi, staffApi, type StaffMember, type FinancialReport } from '@/lib/api';
 import Link from 'next/link';
@@ -32,7 +33,7 @@ function datesForPeriod(year: number, month: number, period: number): Date[] {
 }
 
 function toDateKey(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return localDay(d);
 }
 
 // ── Income Table ──────────────────────────────────────────────────────────────
@@ -160,7 +161,7 @@ function ExpensesSection({
   const [editAmount, setEditAmount] = useState('');
 
   const handleAdd = () => {
-    if (!newName.trim() || !newAmount) return;
+    if (!newName.trim() || !(Number(newAmount) > 0)) return;
     onAdd(newName.trim(), Number(newAmount));
     setNewName('');
     setNewAmount('');
@@ -173,7 +174,7 @@ function ExpensesSection({
   };
 
   const confirmEdit = () => {
-    if (editId) {
+    if (editId && editName.trim() && Number(editAmount) >= 0) {
       onUpdate(editId, editName, Number(editAmount));
       setEditId(null);
     }
@@ -332,7 +333,7 @@ function SummaryPanel({ s }: { s: FinancialReport['summary'] }) {
           )}
         </div>
         <div>
-          <Row label="Sueldo" sub={`${s.ownerPct}%`} value={s.ownerSalaryBase} bold color="text-brand-brown" />
+          <Row label="Para los socios" sub={`${s.ownerPct}%`} value={s.ownerSalaryBase} bold color="text-brand-brown" />
           {s.ownerDeductions !== 0 && (
             <div className="flex justify-between pl-4 text-xs text-gray-400 -mt-0.5">
               <span>− Deducciones</span><span>{COP(s.ownerDeductions)}</span>
@@ -340,12 +341,12 @@ function SummaryPanel({ s }: { s: FinancialReport['summary'] }) {
           )}
           {s.ownerCarryForward !== 0 && (
             <div className="flex justify-between pl-4 text-xs text-gray-400 -mt-0.5">
-              <span>+ Carry forward</span><span>{COP(s.ownerCarryForward)}</span>
+              <span>+ Saldo anterior</span><span>{COP(s.ownerCarryForward)}</span>
             </div>
           )}
           {(s.ownerDeductions !== 0 || s.ownerCarryForward !== 0) && (
             <div className="flex justify-between pl-4 text-sm font-bold text-brand-brown">
-              <span>Sueldo neto</span><span>{COP(s.ownerSalaryNet)}</span>
+              <span>Para los socios, neto</span><span>{COP(s.ownerSalaryNet)}</span>
             </div>
           )}
         </div>
@@ -355,6 +356,38 @@ function SummaryPanel({ s }: { s: FinancialReport['summary'] }) {
 }
 
 // ── Config Panel ──────────────────────────────────────────────────────────────
+
+/** Outside ConfigPanel: defined inside, React would build a new input on each keystroke and it would lose focus. */
+function ConfigField({
+  label,
+  value,
+  isPercentage = false,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  isPercentage?: boolean;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between text-sm text-brand-black/70">
+      {label}
+      <span className="flex items-center gap-1">
+        <input
+          type="number"
+          min="0"
+          max={isPercentage ? 100 : undefined}
+          step={isPercentage ? 1 : 1000}
+          className={`${isPercentage ? 'w-16' : 'w-32'} border border-brand-brown/20 rounded px-2 py-1 text-sm text-brand-black text-right focus:outline-none focus:ring-1 focus:ring-brand-brown/60`}
+          value={value || ''}
+          placeholder="0"
+          onChange={(e) => onChange(Number(e.target.value) || 0)}
+        />
+        {isPercentage && <span className="text-brand-black/50">%</span>}
+      </span>
+    </label>
+  );
+}
 
 function ConfigPanel({
   config,
@@ -368,67 +401,51 @@ function ConfigPanel({
     suppliesDeductions: number;
     ownerDeductions: number;
     ownerCarryForward: number;
+    staffPaid: boolean;
+    ownerWithdrawn: number;
   };
-  onChange: (key: string, value: number) => void;
+  onChange: (key: string, value: number | boolean) => void;
 }) {
   const ownerPct = Math.max(0, 100 - config.savingsPct - config.reinvestmentPct - config.suppliesPct);
-
-  const PctField = ({ label, field }: { label: string; field: keyof typeof config }) => (
-    <div className="flex items-center justify-between">
-      <label className="text-sm text-gray-600">{label}</label>
-      <div className="flex items-center gap-1">
-        <input
-          type="number"
-          min="0"
-          max="100"
-          step="1"
-          className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-brand-brown/60"
-          value={config[field]}
-          onChange={(e) => onChange(field, Number(e.target.value))}
-        />
-        <span className="text-sm text-gray-400">%</span>
-      </div>
-    </div>
-  );
-
-  const AmountField = ({ label, field }: { label: string; field: keyof typeof config }) => (
-    <div className="flex items-center justify-between">
-      <label className="text-sm text-gray-600">{label}</label>
-      <input
-        type="number"
-        min="0"
-        step="1000"
-        className="w-32 border border-gray-200 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-brand-brown/60"
-        value={config[field] || ''}
-        placeholder="0"
-        onChange={(e) => onChange(field, Number(e.target.value) || 0)}
-      />
-    </div>
-  );
 
   return (
     <div className="space-y-3">
       <div className="space-y-2">
         <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Distribución del neto</p>
-        <PctField label="Ahorro" field="savingsPct" />
-        <PctField label="Reinversión" field="reinvestmentPct" />
-        <PctField label="Insumos" field="suppliesPct" />
+        <ConfigField label="Ahorro" isPercentage value={config.savingsPct} onChange={(v) => onChange('savingsPct', v)} />
+        <ConfigField label="Reinversión" isPercentage value={config.reinvestmentPct} onChange={(v) => onChange('reinvestmentPct', v)} />
+        <ConfigField label="Insumos" isPercentage value={config.suppliesPct} onChange={(v) => onChange('suppliesPct', v)} />
         <div className="flex items-center justify-between opacity-60">
-          <span className="text-sm text-gray-600">Sueldo (auto)</span>
+          <span className="text-sm text-gray-600">Socios (lo que queda)</span>
           <span className="text-sm font-medium text-gray-800">{ownerPct}%</span>
         </div>
       </div>
 
       <div className="space-y-2 pt-2 border-t border-gray-100">
         <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Insumos</p>
-        <AmountField label="Saldo anterior" field="suppliesBalance" />
-        <AmountField label="Deducciones" field="suppliesDeductions" />
+        <ConfigField label="Saldo anterior" value={config.suppliesBalance} onChange={(v) => onChange('suppliesBalance', v)} />
+        <ConfigField label="Deducciones" value={config.suppliesDeductions} onChange={(v) => onChange('suppliesDeductions', v)} />
       </div>
 
       <div className="space-y-2 pt-2 border-t border-gray-100">
-        <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Sueldo</p>
-        <AmountField label="Deducciones" field="ownerDeductions" />
-        <AmountField label="Carry forward" field="ownerCarryForward" />
+        <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Socios</p>
+        <ConfigField label="Deducciones" value={config.ownerDeductions} onChange={(v) => onChange('ownerDeductions', v)} />
+        <ConfigField label="Saldo anterior" value={config.ownerCarryForward} onChange={(v) => onChange('ownerCarryForward', v)} />
+      </div>
+
+      <div className="space-y-2 pt-2 border-t border-brand-brown/10">
+        <p className="text-xs font-medium text-brand-black/50 uppercase tracking-wide">Pagos hechos</p>
+        <label className="flex items-center justify-between text-sm text-brand-black/70">
+          Pagos al equipo ya hechos
+          <input
+            type="checkbox"
+            checked={config.staffPaid}
+            onChange={(e) => onChange('staffPaid', e.target.checked)}
+            className="w-4 h-4 accent-brand-brown"
+          />
+        </label>
+        <ConfigField label="Retirado por los socios" value={config.ownerWithdrawn} onChange={(v) => onChange('ownerWithdrawn', v)} />
+        <p className="text-xs text-brand-black/50">Con esto el balance sabe qué sigue en los bolsillos y qué se debe.</p>
       </div>
     </div>
   );
@@ -457,6 +474,8 @@ export default function FinancesPage() {
     suppliesDeductions: 0,
     ownerDeductions: 0,
     ownerCarryForward: 0,
+    staffPaid: false,
+    ownerWithdrawn: 0,
   });
   const [notes, setNotes] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -484,6 +503,8 @@ export default function FinancesPage() {
       suppliesDeductions: Number(cfg?.suppliesDeductions ?? 0),
       ownerDeductions: Number(cfg?.ownerDeductions ?? 0),
       ownerCarryForward: Number(cfg?.ownerCarryForward ?? 0),
+      staffPaid: cfg?.staffPaid ?? false,
+      ownerWithdrawn: Number(cfg?.ownerWithdrawn ?? 0),
     });
     setNotes(r.notes ?? '');
     setDirty(false);
@@ -558,7 +579,7 @@ export default function FinancesPage() {
     setDirty(true);
   };
 
-  const handleConfigChange = (key: string, value: number) => {
+  const handleConfigChange = (key: string, value: number | boolean) => {
     setConfig((prev) => ({ ...prev, [key]: value }));
     setDirty(true);
   };
@@ -570,7 +591,9 @@ export default function FinancesPage() {
       const entryList: Array<{ staffId: string; date: string; amount: number }> = [];
       for (const [date, staffEntries] of Object.entries(entries)) {
         for (const [staffId, amount] of Object.entries(staffEntries)) {
-          if (amount > 0) entryList.push({ staffId, date, amount });
+          // A 0 must replace an amount saved before; otherwise the old one would come back
+          const wasSaved = report.entries.some((e) => e.staffId === staffId && e.date.slice(0, 10) === date);
+          if (amount > 0 || wasSaved) entryList.push({ staffId, date, amount });
         }
       }
 
@@ -652,12 +675,12 @@ export default function FinancesPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Finanzas</h1>
           <p className="text-sm text-gray-400">Reporte quincenal de ingresos y distribución</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex bg-brand-cream/60 rounded-lg p-0.5">
             <span className="px-4 py-1.5 rounded-md text-sm font-medium bg-white text-brand-brown shadow-sm">
               Quincenal
@@ -665,18 +688,21 @@ export default function FinancesPage() {
             <Link href="/finances/annual" className="px-4 py-1.5 rounded-md text-sm font-medium text-gray-500 hover:text-gray-700">
               Anual
             </Link>
+            <Link href="/finances/balance" className="px-4 py-1.5 rounded-md text-sm font-medium text-brand-black/60 hover:text-brand-black">
+              Balance
+            </Link>
           </div>
           <Link
             href="/staff"
             className="text-sm text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors"
           >
-            Gestionar staff
+            Gestionar equipo
           </Link>
           {dirty && (
             <button
               onClick={handleSave}
               disabled={saving}
-              className="bg-brand-brown text-white text-sm px-4 py-1.5 rounded-lg hover:brightness-90 disabled:opacity-50 transition-colors"
+              className="fixed bottom-20 inset-x-4 z-30 shadow-lg py-3 md:static md:shadow-none md:py-1.5 bg-brand-brown text-white text-sm px-4 rounded-lg hover:brightness-90 disabled:opacity-50 transition-colors"
             >
               {saving ? 'Guardando…' : 'Guardar cambios'}
             </button>

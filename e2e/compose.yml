@@ -1,0 +1,5 @@
+# On top of docker-compose.prod.yml: its own image tags, so a test never replaces the images about to be published.
+services:
+  migrate: { image: "nvstudio-migrate:e2e" }
+  api: { image: "nvstudio-api:e2e" }
+  web: { image: "nvstudio-web:e2e" }

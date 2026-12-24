@@ -1,0 +1,17 @@
+# Caddy gets and renews the HTTPS certificates on its own.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	# Same origin as the pages: on another domain the browser asks permission before every request, one more
+	# round trip to the server each time
+	handle_path /api/* {
+		reverse_proxy api:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:3001
+}

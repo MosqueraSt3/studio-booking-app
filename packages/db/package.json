@@ -9,6 +9,7 @@
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "db:seed": "ts-node prisma/seed.ts",
+    "account": "ts-node --project tsconfig.json prisma/account.ts",
     "db:studio": "prisma studio",
     "db:demo": "ts-node --project tsconfig.json prisma/demo-data.ts"
   },

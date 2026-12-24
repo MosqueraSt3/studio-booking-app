@@ -1,14 +1,24 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { bookingsApi, availabilityApi, staffApi, BookingSummary, AvailabilitySlot, StaffMember } from '@/lib/api';
+import {
+  bookingsApi,
+  availabilityApi,
+  staffApi,
+  servicesApi,
+  BookingSummary,
+  AvailabilitySlot,
+  ServiceCategory,
+  StaffSummary,
+} from '@/lib/api';
+import { BOOKING_SOURCES, BOOKING_SOURCE_LABELS, type BookingSource } from '@/lib/consent-and-source';
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING: 'Pendiente',
   CONFIRMED: 'Confirmada',
   COMPLETED: 'Completada',
   CANCELLED: 'Cancelada',
-  NO_SHOW: 'No show',
+  NO_SHOW: 'No asistió',
 };
 
 const STATUS_COLORS: Record<string, string> = {
@@ -31,6 +41,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
   const [selectedSlot, setSelectedSlot] = useState<AvailabilitySlot | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [notes, setNotes] = useState(booking.notes ?? '');
+  const [source, setSource] = useState<BookingSource | ''>(booking.source ?? '');
   const [priceCharged, setPriceCharged] = useState(String(Number(booking.priceCharged)));
   const [depositAmount, setDepositAmount] = useState(String(Number(booking.depositAmount)));
   const [fineAmount, setFineAmount] = useState(String(Number(booking.fineAmount)));
@@ -39,14 +50,27 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
   const [cancelling, setCancelling] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
 
-  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [staffList, setStaffList] = useState<StaffSummary[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState(booking.staffId);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [selectedServiceId, setSelectedServiceId] = useState(booking.service.id);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    staffApi.list().then((all) => setStaffList(all.filter((s) => s.isActive)));
+    staffApi.directory().then((all) => setStaffList(all.filter((s) => s.isActive)));
+    servicesApi.listAdmin().then(setCategories);
   }, []);
+
+  // A service fixed by mistake proposes its own price (retouch price for retouches); still editable.
+  const handleServiceChange = (serviceId: string) => {
+    setSelectedServiceId(serviceId);
+    const service = categories.flatMap((c) => c.services).find((s) => s.id === serviceId);
+    if (!service) return;
+    const price = booking.isRetouch && service.retouchPrice != null ? service.retouchPrice : service.price;
+    setPriceCharged(String(Number(price)));
+  };
 
   useEffect(() => {
     if (!date || !selectedStaffId) return;
@@ -54,11 +78,14 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
     setSelectedSlot(null);
     setSlots([]);
     availabilityApi
-      .getPublic(selectedStaffId, date, booking.service.id)
+      .getPublic(selectedStaffId, date, selectedServiceId)
       .then(setSlots)
-      .catch(() => setSlots([]))
+      .catch((err: unknown) => {
+        setSlots([]);
+        throw err;
+      })
       .finally(() => setLoadingSlots(false));
-  }, [date, selectedStaffId, booking.service.id]);
+  }, [date, selectedStaffId, selectedServiceId]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -71,6 +98,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
       const originalTime = new Date(booking.startsAt).toTimeString().slice(0, 5);
 
       if (selectedStaffId !== booking.staffId) body.staffId = selectedStaffId;
+      if (selectedServiceId !== booking.service.id) body.serviceId = selectedServiceId;
 
       if (selectedSlot) {
         body.startsAt = new Date(`${newDate}T${selectedSlot.startTime}:00`).toISOString();
@@ -79,6 +107,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
       }
 
       body.notes = notes;
+      if (source !== (booking.source ?? '')) body.source = source || null;
       body.priceCharged = Number(priceCharged);
       body.depositAmount = Number(depositAmount);
       body.fineAmount = Number(fineAmount);
@@ -110,6 +139,21 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
     }
   };
 
+  const handleDelete = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await bookingsApi.remove(booking.id);
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al eliminar');
+      setConfirmingDelete(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const currentTime = new Date(booking.startsAt).toLocaleTimeString('es-CO', {
     hour: '2-digit',
     minute: '2-digit',
@@ -121,7 +165,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto"
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 pt-6 pb-4 border-b border-gray-100">
@@ -163,6 +207,41 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Service: fixes a booking logged with the wrong service */}
+          {categories.length > 0 && (
+            <div>
+              <label
+                htmlFor="edit-booking-service"
+                className="text-xs font-semibold text-brand-brown/70 uppercase tracking-wider block mb-1.5"
+              >
+                Servicio
+              </label>
+              <select
+                id="edit-booking-service"
+                value={selectedServiceId}
+                onChange={(e) => handleServiceChange(e.target.value)}
+                className="w-full border border-brand-brown/30 rounded-lg px-3 py-2 text-sm bg-brand-white focus:outline-none focus:ring-2 focus:ring-brand-brown"
+              >
+                {categories.map((cat) => (
+                  <optgroup key={cat.id} label={cat.name}>
+                    {cat.services
+                      .filter((s) => s.isActive || s.id === booking.service.id)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {s.durationMinutes} min
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+              {selectedServiceId !== booking.service.id && (
+                <p className="text-xs text-brand-brown/70 mt-1.5">
+                  La hora de fin y el precio se ajustan al nuevo servicio; revisa el precio antes de guardar.
+                </p>
+              )}
             </div>
           )}
 
@@ -218,6 +297,29 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
               placeholder="Sin notas..."
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown resize-none"
             />
+          </div>
+
+          {/* Source */}
+          <div>
+            <label
+              htmlFor="edit-booking-source"
+              className="text-xs font-semibold text-brand-brown/70 uppercase tracking-wider block mb-1.5"
+            >
+              ¿Cómo se enteró?
+            </label>
+            <select
+              id="edit-booking-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value as BookingSource | '')}
+              className="w-full border border-brand-brown/30 rounded-lg px-3 py-2 text-sm bg-brand-white focus:outline-none focus:ring-2 focus:ring-brand-brown"
+            >
+              <option value="">No se sabe</option>
+              {BOOKING_SOURCES.map((s) => (
+                <option key={s} value={s}>
+                  {BOOKING_SOURCE_LABELS[s]}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Price + Deposit + Fine */}
@@ -331,7 +433,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
                       disabled={saving}
                       className="px-3 py-1.5 text-xs font-medium rounded-full bg-orange-100 text-orange-700 hover:bg-orange-200 disabled:opacity-50"
                     >
-                      No show
+                      No asistió
                     </button>
                   </>
                 )}
@@ -374,6 +476,43 @@ export default function EditBookingModal({ booking, onClose, onSaved }: Props) {
               )}
             </div>
           )}
+        </div>
+
+        {/* Delete: only for bookings logged by mistake */}
+        <div className="px-6 pb-4">
+          <div className="border-t border-brand-brown/10 pt-4">
+            {!confirmingDelete ? (
+              <button
+                onClick={() => setConfirmingDelete(true)}
+                disabled={saving}
+                className="text-xs font-medium text-brand-brown/70 underline underline-offset-2 hover:text-brand-brown disabled:opacity-50"
+              >
+                Eliminar cita creada por error
+              </button>
+            ) : (
+              <div className="space-y-2 rounded-lg bg-brand-cream/60 p-3">
+                <p className="text-xs text-brand-black">
+                  Esta acción no se puede deshacer. Elimina la cita de reportes, finanzas y estadísticas.
+                  Si la cita no ocurrió, mejor cancélala.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleDelete}
+                    disabled={saving}
+                    className="flex-1 py-1.5 text-xs font-medium bg-brand-black text-brand-white rounded-lg hover:opacity-80 disabled:opacity-50"
+                  >
+                    {saving ? 'Eliminando...' : 'Sí, eliminar'}
+                  </button>
+                  <button
+                    onClick={() => setConfirmingDelete(false)}
+                    className="px-3 text-xs text-brand-brown/70 hover:text-brand-brown"
+                  >
+                    Atrás
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="px-6 pb-6">

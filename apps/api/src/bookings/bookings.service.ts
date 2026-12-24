@@ -4,7 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { BookingStatus } from '@studio/types';
+import { BookingStatus, UserRole } from '@studio/types';
+import { DAY_KEY_RE, dayEnd, dayKey, dayStart } from '../common/utils/studio-time';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
@@ -41,16 +42,13 @@ export class BookingsService {
   }
 
   async todayConfirmed(date?: string) {
-    const base = date ? new Date(date + 'T12:00:00') : new Date();
-    const start = new Date(base);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(base);
-    end.setHours(23, 59, 59, 999);
+    const day = date ?? dayKey(new Date());
+    if (!DAY_KEY_RE.test(day)) throw new BadRequestException('date must be YYYY-MM-DD');
 
     return this.prisma.booking.findMany({
       where: {
         status: BookingStatus.CONFIRMED,
-        startsAt: { gte: start, lte: end },
+        startsAt: { gte: dayStart(day), lte: dayEnd(day) },
       },
       include: {
         client: { select: { id: true, fullName: true, phone: true } },
@@ -66,20 +64,26 @@ export class BookingsService {
       include: {
         client: true,
         service: { include: { category: true } },
-        staff: { include: { user: true } },
+        staff: { include: { user: { select: { id: true, fullName: true } } } },
       },
     });
-    if (!booking) throw new NotFoundException(`Booking ${id} not found`);
+    if (!booking) throw new NotFoundException('No se encontró la cita');
     return booking;
   }
 
   async create(dto: CreateBookingDto) {
     const service = await this.prisma.service.findUnique({ where: { id: dto.serviceId } });
-    if (!service) throw new NotFoundException('Service not found');
+    if (!service) throw new NotFoundException('No se encontró el servicio');
 
     if (dto.isRetouch && service.retouchPrice === null) {
-      throw new BadRequestException('This service does not have a retouch price');
+      throw new BadRequestException('Este servicio no tiene precio de retoque');
     }
+
+    const client = await this.prisma.user.findUnique({
+      where: { id: dto.clientId },
+      select: { role: true, anonymizedAt: true },
+    });
+    if (!client || client.role !== UserRole.CLIENT || client.anonymizedAt) throw new NotFoundException('No se encontró la clienta');
 
     const defaultPrice = dto.isRetouch ? service.retouchPrice! : service.price;
 
@@ -97,7 +101,7 @@ export class BookingsService {
       `;
 
       if (conflict.length > 0) {
-        throw new ConflictException('This time slot is already booked');
+        throw new ConflictException('Ese horario ya está ocupado');
       }
 
       return tx.booking.create({
@@ -109,6 +113,8 @@ export class BookingsService {
           startsAt,
           endsAt,
           notes: dto.notes,
+          source: dto.source,
+          sourceCode: dto.sourceCode?.trim() || null,
           priceCharged: dto.priceCharged ?? defaultPrice,
           depositAmount: dto.depositAmount ?? 0,
           fineAmount: dto.fineAmount ?? 0,
@@ -125,18 +131,20 @@ export class BookingsService {
   async update(id: string, dto: UpdateBookingDto) {
     const booking = await this.findOne(id);
     const staffId = dto.staffId ?? booking.staffId;
+    const serviceId = dto.serviceId ?? booking.serviceId;
+    const serviceChanged = serviceId !== booking.serviceId;
 
     let startsAt = booking.startsAt;
     let endsAt = booking.endsAt;
 
-    if (dto.startsAt) {
-      const service = await this.prisma.service.findUnique({ where: { id: booking.serviceId } });
-      if (!service) throw new NotFoundException('Service not found');
-      startsAt = new Date(dto.startsAt);
+    if (dto.startsAt || serviceChanged) {
+      const service = await this.prisma.service.findUnique({ where: { id: serviceId } });
+      if (!service) throw new NotFoundException('No se encontró el servicio');
+      if (dto.startsAt) startsAt = new Date(dto.startsAt);
       endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60000);
     }
 
-    if (dto.startsAt || dto.staffId) {
+    if (dto.startsAt || dto.staffId || serviceChanged) {
       return this.prisma.$transaction(async (tx) => {
         const conflict = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM bookings
@@ -147,15 +155,18 @@ export class BookingsService {
             AND ends_at > ${startsAt}
           FOR UPDATE
         `;
-        if (conflict.length > 0) throw new ConflictException('This time slot is already booked');
+        if (conflict.length > 0) throw new ConflictException('Ese horario ya está ocupado');
 
         return tx.booking.update({
           where: { id },
           data: {
             staffId,
+            serviceId,
             startsAt,
             endsAt,
             ...(dto.notes !== undefined && { notes: dto.notes || null }),
+            ...(dto.source !== undefined && { source: dto.source }),
+            ...(dto.sourceCode !== undefined && { sourceCode: dto.sourceCode?.trim() || null }),
             ...(dto.priceCharged !== undefined && { priceCharged: dto.priceCharged }),
             ...(dto.depositAmount !== undefined && { depositAmount: dto.depositAmount }),
             ...(dto.fineAmount !== undefined && { fineAmount: dto.fineAmount }),
@@ -172,6 +183,8 @@ export class BookingsService {
       where: { id },
       data: {
         ...(dto.notes !== undefined && { notes: dto.notes || null }),
+        ...(dto.source !== undefined && { source: dto.source }),
+        ...(dto.sourceCode !== undefined && { sourceCode: dto.sourceCode?.trim() || null }),
         ...(dto.priceCharged !== undefined && { priceCharged: dto.priceCharged }),
         ...(dto.depositAmount !== undefined && { depositAmount: dto.depositAmount }),
         ...(dto.fineAmount !== undefined && { fineAmount: dto.fineAmount }),
@@ -181,6 +194,26 @@ export class BookingsService {
         service: { select: { id: true, name: true, durationMinutes: true } },
       },
     });
+  }
+
+  /**
+   * Deletes a booking logged by mistake. Cancelling is for appointments that did not happen;
+   * deleting removes the record everywhere (reports, finances preview and Lumen's next snapshot).
+   * A booking the client already rated is kept: its survey answer is real feedback.
+   */
+  async remove(id: string) {
+    await this.findOne(id);
+    const review = await this.prisma.review.findUnique({ where: { bookingId: id } });
+    if (review) {
+      throw new BadRequestException(
+        'Esta cita tiene respuesta de encuesta y no se puede eliminar; cancélala si no ocurrió.',
+      );
+    }
+    await this.prisma.$transaction([
+      this.prisma.bookingReminder.deleteMany({ where: { bookingId: id } }),
+      this.prisma.booking.delete({ where: { id } }),
+    ]);
+    return { id };
   }
 
   async updateStatus(id: string, dto: UpdateBookingStatusDto) {
@@ -196,7 +229,7 @@ export class BookingsService {
     }
 
     if (next === BookingStatus.CANCELLED && !dto.cancellationReason) {
-      throw new BadRequestException('cancellationReason is required when cancelling');
+      throw new BadRequestException('Escribe el motivo de la cancelación');
     }
 
     return this.prisma.booking.update({

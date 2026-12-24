@@ -1,14 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { BookingStatus } from '@studio/types';
+import { BookingStatus, ContactType } from '@studio/types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AT_RISK_AFTER_DUE_DAYS,
   DEFAULT_RETOUCH_INTERVAL_DAYS,
   LOST_AFTER_DUE_DAYS,
   type FollowUpBucket,
+  dayEnd,
   dayKey,
+  dayStart,
   daysBetween,
   followUpBucket,
+  isoWeekday,
   shiftDay,
   visitCycleDays,
 } from '../common/utils/studio-time';
@@ -37,22 +40,18 @@ export class StatsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getSummary() {
-    const now = new Date();
+    const today = dayKey(new Date());
+    const [year, month] = today.split('-').map(Number);
+    // The week runs from Sunday to Saturday
+    const sunday = shiftDay(today, -(isoWeekday(today) % 7));
+    const weekStart = dayStart(sunday);
+    const weekEnd = dayEnd(shiftDay(sunday, 6));
 
-    const weekStart = new Date(now);
-    weekStart.setDate(now.getDate() - now.getDay());
-    weekStart.setHours(0, 0, 0, 0);
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekStart.getDate() + 6);
-    weekEnd.setHours(23, 59, 59, 999);
+    const monthStart = dayStart(`${today.slice(0, 7)}-01`);
+    const monthEnd = dayEnd(new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10));
 
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-
-    const todayStart = new Date(now);
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(now);
-    todayEnd.setHours(23, 59, 59, 999);
+    const todayStart = dayStart(today);
+    const todayEnd = dayEnd(today);
 
     const [bookingsThisWeek, revenueThisMonth, monthlyBookings, upcomingToday] =
       await Promise.all([
@@ -137,6 +136,52 @@ export class StatsService {
     return [...map.values()].sort((a, b) => b.revenue - a.revenue || b.bookings - a.bookings);
   }
 
+  // ── Booking source ─────────────────────────────────────────────────────────
+
+  /**
+   * Bookings (not cancelled) and new clients per source in the range. A new client is one whose
+   * first completed booking falls in the range; she counts under that booking's source.
+   */
+  async getSourceStats(from: string, to: string) {
+    const range = { gte: new Date(from), lte: new Date(to) };
+    const [bookings, firsts] = await Promise.all([
+      this.prisma.booking.groupBy({
+        by: ['source'],
+        where: { status: { notIn: [BookingStatus.CANCELLED] }, startsAt: range },
+        _count: { _all: true },
+      }),
+      this.prisma.booking.groupBy({
+        by: ['clientId'],
+        where: { status: BookingStatus.COMPLETED },
+        _min: { startsAt: true },
+      }),
+    ]);
+    const firstInRange = firsts.filter(
+      (f) => f._min.startsAt && f._min.startsAt >= range.gte && f._min.startsAt <= range.lte,
+    );
+    const firstBookings = await this.prisma.booking.findMany({
+      where: {
+        status: BookingStatus.COMPLETED,
+        OR: firstInRange.map((f) => ({ clientId: f.clientId, startsAt: f._min.startsAt! })),
+      },
+      select: { clientId: true, source: true },
+    });
+    const newBySource = new Map<string | null, Set<string>>();
+    for (const b of firstInRange.length ? firstBookings : []) {
+      const set = newBySource.get(b.source) ?? new Set<string>();
+      set.add(b.clientId);
+      newBySource.set(b.source, set);
+    }
+    const sources = new Set<string | null>([...bookings.map((b) => b.source), ...newBySource.keys()]);
+    return [...sources]
+      .map((source) => ({
+        source,
+        bookings: bookings.find((b) => b.source === source)?._count._all ?? 0,
+        newClients: newBySource.get(source)?.size ?? 0,
+      }))
+      .sort((a, b) => (a.source === null ? 1 : b.source === null ? -1 : b.bookings - a.bookings));
+  }
+
   // ── Client activity ────────────────────────────────────────────────────────
 
   /**
@@ -153,7 +198,9 @@ export class StatsService {
         priceCharged: true,
         fineAmount: true,
         service: { select: { name: true, retouchIntervalDays: true } },
-        client: { select: { fullName: true, phone: true } },
+        client: {
+          select: { fullName: true, phone: true, promotionsConsent: true, consentFormVersion: true, anonymizedAt: true },
+        },
       },
       orderBy: { startsAt: 'asc' },
     });
@@ -166,8 +213,29 @@ export class StatsService {
       distinct: ['clientId'],
     });
     const hasUpcoming = new Set(upcoming.map((b) => b.clientId));
+    // Last WhatsApp contact of each client, and when she was asked for permission (#22)
+    const contacts = await this.prisma.clientContact.findMany({
+      select: { clientId: true, type: true, sentAt: true },
+      orderBy: { sentAt: 'asc' },
+    });
+    const lastContact = new Map<string, Date>();
+    const permissionAsked = new Map<string, Date>();
+    for (const k of contacts) {
+      lastContact.set(k.clientId, k.sentAt);
+      if (k.type === ContactType.PERMISSION && !permissionAsked.has(k.clientId)) permissionAsked.set(k.clientId, k.sentAt);
+    }
 
-    const clients = new Map<string, { name: string; phone: string | null; visits: Visit[] }>();
+    const clients = new Map<
+      string,
+      {
+        name: string;
+        phone: string | null;
+        promotions: boolean;
+        consentForm: string | null;
+        anonymized: boolean;
+        visits: Visit[];
+      }
+    >();
     let cancelled = 0;
     let noShow = 0;
     let completedInRange = 0;
@@ -186,7 +254,14 @@ export class StatsService {
       if (b.status !== BookingStatus.COMPLETED) continue;
       if (inRange) completedInRange++;
 
-      const c = clients.get(b.clientId) ?? { name: b.client.fullName, phone: b.client.phone, visits: [] };
+      const c = clients.get(b.clientId) ?? {
+        name: b.client.fullName,
+        phone: b.client.phone,
+        promotions: b.client.promotionsConsent,
+        consentForm: b.client.consentFormVersion,
+        anonymized: b.client.anonymizedAt !== null,
+        visits: [],
+      };
       const last = c.visits[c.visits.length - 1];
       const revenue = Number(b.priceCharged) + Number(b.fineAmount);
       if (last?.day === day) {
@@ -287,15 +362,21 @@ export class StatsService {
       id: string;
       name: string;
       phone: string | null;
+      /** Authorised promotions (Ley 1581); without it only reminders or a permission request. */
+      promotions: boolean;
+      /** Signed paper consent version (v01, v02), null when not recorded. */
+      consentForm: string | null;
       lastVisit: string;
       daysSince: number;
       lastServices: string[];
       totalVisits: number;
       cycleDays: number;
       bucket: FollowUpBucket;
+      lastContactAt: string | null;
+      permissionAskedAt: string | null;
     }> = [];
     for (const [id, c] of clients) {
-      if (hasUpcoming.has(id)) continue;
+      if (hasUpcoming.has(id) || c.anonymized) continue;
       const last = c.visits[c.visits.length - 1];
       const daysSince = daysBetween(last.day, today);
       const cycleDays = visitCycleDays(last.retouchIntervals);
@@ -305,12 +386,16 @@ export class StatsService {
         id,
         name: c.name,
         phone: c.phone,
+        promotions: c.promotions,
+        consentForm: c.consentForm,
         lastVisit: last.day,
         daysSince,
         lastServices: last.services,
         totalVisits: c.visits.length,
         cycleDays,
         bucket,
+        lastContactAt: lastContact.get(id)?.toISOString() ?? null,
+        permissionAskedAt: permissionAsked.get(id)?.toISOString() ?? null,
       });
     }
     followUp.sort((a, b) => a.daysSince - b.daysSince);
@@ -338,7 +423,11 @@ export class StatsService {
       },
       trend,
       loyalty: loyalty.map(({ label, clients: n }) => ({ label, clients: n })),
-      topClients: top.sort((a, b) => b.revenue - a.revenue || b.visits - a.visits).slice(0, 10),
+      // Erased clients count in the totals but are never listed
+      topClients: top
+        .filter((c) => !clients.get(c.id)?.anonymized)
+        .sort((a, b) => b.revenue - a.revenue || b.visits - a.visits)
+        .slice(0, 10),
       followUp,
       thresholds: {
         defaultCycle: DEFAULT_RETOUCH_INTERVAL_DAYS,

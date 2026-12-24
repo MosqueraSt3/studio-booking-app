@@ -22,14 +22,14 @@ export default function LoginPage() {
       document.cookie = 'logged_in=1; path=/; max-age=604800; SameSite=Lax';
       router.push('/agenda');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-brand-cream to-white">
+    <div className="min-h-screen p-4 flex items-center justify-center bg-gradient-to-br from-brand-cream to-white">
       <div className="bg-white rounded-2xl shadow-lg p-8 w-full max-w-sm">
         <div className="text-center mb-8">
           <Image
@@ -46,7 +46,7 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
-              Email
+              Correo
             </label>
             <input
               id="email"
@@ -55,13 +55,14 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
-              placeholder="admin@lashesstudio.com"
+              placeholder="tu@correo.com"
+              autoComplete="username"
             />
           </div>
 
           <div>
             <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
-              Password
+              Contraseña
             </label>
             <input
               id="password"
@@ -71,6 +72,7 @@ export default function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown"
               placeholder="••••••••"
+              autoComplete="current-password"
             />
           </div>
 

@@ -12,6 +12,7 @@ packages/schemas Zod validation schemas (@studio/schemas)
 packages/types  TypeScript interfaces (@studio/types)
 packages/ui     Shared React components (@studio/ui)
 packages/config Shared ESLint and TypeScript configs (@studio/config)
+e2e             Browser test of the whole app, desktop and phone (@studio/e2e). New screens: add them to SCREENS
 ```
 
 ## Essential commands
@@ -34,6 +35,9 @@ pnpm --filter @studio/web dev
 
 # Run all tests
 pnpm test
+
+# Use the app in a browser, against the production images and an empty database (Docker, Chrome, ports 80 and 443)
+pnpm --filter @studio/e2e e2e
 
 # Run lint across all packages
 pnpm lint
@@ -65,7 +69,21 @@ open http://localhost:3001/api/docs
 - **Environment variables** — validated at startup via Zod in `apps/api/src/config/env.ts`. Never access `process.env` directly outside that file
 - **Auth** — JWT access token (15min) carried as Bearer in Authorization header. Refresh token (7 days) in httpOnly cookie. Never store access token in localStorage
 - **Roles** — ADMIN, STAFF, CLIENT. Admin routes require ADMIN or STAFF. Public booking routes require no auth
+- **Business days** — use `dayStart`, `dayEnd`, `dayKey` and `minutesOfDay` from `common/utils/studio-time.ts`. Never `setHours`/`getHours`: servers run in UTC
+  In the web app use `lib/dates.ts`, never `toISOString()` for a day: in UTC tomorrow starts at 7 p.m.
+- **Phones** — the app is used mostly on a phone. Every screen must work at 375 px: bottom tabs (`MobileNav`), lists instead of
+  wide tables below `md`, dialogs that scroll, no action that only appears on hover, and a question before deleting
+- **Password hashes** — `PrismaService` omits `passwordHash` from every query; only the login asks for it
+- **Audit log** — mark routes that export, delete or change prices, commissions or finances with `@Audit(action, entity)`. Never put
+  personal data in its detail: only the values listed in `audit/audit-detail.ts` are copied
+- **Erased clients** — `anonymizedAt` marks a client whose data was erased: her bookings still count in income and statistics, but she
+  must not appear in lists, searches or follow-ups
+- **Failed requests** — load lists with `useRemote` and show `LoadFailed`: an empty list must mean "no data", never "no connection".
+  Do not swallow errors with an empty `catch`; what a screen does not handle is shown by `ErrorNotice`. Never retry a change automatically
 - **Enums** — use Prisma enums for BookingStatus, UserRole, ReminderChannel, ReminderStatus. Never use raw strings for these values
+
+Diagrams (Spanish) of production, publishing, booking states, surveys and data: `docs/arquitectura.md`. Update them in the same PR when a change
+alters what they show.
 
 ## Domain model (quick reference)
 
@@ -87,6 +105,8 @@ PENDING → CANCELLED   (client or admin cancels)
 CONFIRMED → COMPLETED (appointment happened)
 CONFIRMED → CANCELLED (requires cancellation_reason)
 CONFIRMED → NO_SHOW   (client did not appear)
+COMPLETED → CANCELLED (correction, requires cancellation_reason)
+CANCELLED → PENDING   (the appointment is taken up again)
 ```
 
 Any other transition throws a `BadRequestException`.
@@ -104,7 +124,7 @@ WHERE staff_id = $staffId
 FOR UPDATE
 ```
 
-If any row is returned, throw `ConflictException('This time slot is already booked')`.
+If any row is returned, throw `ConflictException('Ese horario ya está ocupado')`.
 
 ## MVP scope (Sprint 1 focus)
 
@@ -130,11 +150,13 @@ Sprint 1 delivers:
 Node 24 is required (pinned in `.nvmrc`, same as the landing page): run `nvm use` first.
 Copy `.env.example` to `.env` in both `apps/api` and `apps/web` and fill in values.
 PostgreSQL must be running on localhost:5432 with a database named `lashes_studio`.
-Redis must be running on localhost:6379.
 
 Default seed admin credentials:
 - Email: admin@lashesstudio.com
-- Password: Admin123!
+- Password: the one you set in `SEED_ADMIN_PASSWORD` (the seed refuses to run without it, or in production)
+
+To change a team member's email or password: `pnpm --filter @studio/db account`.
+Publishing: see docs/deploy.md.
 
 ## Decisions log
 

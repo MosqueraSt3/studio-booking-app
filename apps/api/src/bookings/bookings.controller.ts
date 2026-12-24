@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -19,17 +20,13 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@studio/types';
+import { AuditAction } from '@studio/db';
+import { Audit } from '../audit/audit.decorator';
 
 @ApiTags('bookings')
 @Controller()
 export class BookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
-
-  @Post('bookings')
-  @HttpCode(HttpStatus.CREATED)
-  stubPublicBooking(@Body() _body: unknown) {
-    return { message: 'Public booking endpoint - Sprint 2' };
-  }
 
   @Get('admin/bookings')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -68,12 +65,22 @@ export class BookingsController {
     return this.bookingsService.create(dto);
   }
 
+  @Audit(AuditAction.UPDATE, 'booking')
   @Patch('admin/bookings/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.STAFF)
   @ApiBearerAuth()
   update(@Param('id') id: string, @Body() dto: UpdateBookingDto) {
     return this.bookingsService.update(id, dto);
+  }
+
+  @Audit(AuditAction.DELETE, 'booking')
+  @Delete('admin/bookings/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.STAFF)
+  @ApiBearerAuth()
+  remove(@Param('id') id: string) {
+    return this.bookingsService.remove(id);
   }
 
   @Patch('admin/bookings/:id/status')

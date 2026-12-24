@@ -40,9 +40,9 @@ function CreateStaffModal({ onClose, onSaved }: { onClose: () => void; onSaved: 
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-bold text-gray-900 mb-5">Nuevo miembro de staff</h2>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <h2 className="font-bold text-gray-900 mb-5">Nueva profesional</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
@@ -52,14 +52,14 @@ function CreateStaffModal({ onClose, onSaved }: { onClose: () => void; onSaved: 
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Correo *</label>
               <input required type="email" value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown" />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Contraseña *</label>
-              <input required type="password" minLength={8} value={form.password}
+              <input required type="password" minLength={12} maxLength={72} autoComplete="new-password" title="Mínimo 12 caracteres" value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-brown" />
             </div>
@@ -146,8 +146,8 @@ function EditStaffModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-5">Editar {staff.user.fullName}</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -265,7 +265,7 @@ function ServicesModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-bold text-gray-900 mb-1">Servicios de {staff.user.fullName}</h2>
         <p className="text-xs text-gray-400 mb-4">Selecciona los servicios que puede realizar</p>
@@ -318,7 +318,7 @@ export default function StaffPage() {
   useEffect(() => { reload(); }, []);
 
   const handleDelete = async (s: StaffMember) => {
-    if (!confirm(`¿Eliminar a ${s.user.fullName}? Se eliminará también su disponibilidad.`)) return;
+    if (!confirm(`¿Desactivar a ${s.user.fullName}? Ya no podrá entrar a la app y se borrará su disponibilidad. Sus citas, notas e ingresos se conservan.`)) return;
     setDeletingId(s.id);
     try {
       await staffApi.remove(s.id);
@@ -332,39 +332,43 @@ export default function StaffPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-bold text-gray-900">Staff</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <h1 className="text-xl font-bold text-gray-900">Equipo</h1>
         <button
           onClick={() => setShowCreate(true)}
           className="px-4 py-2 text-sm bg-brand-brown text-white rounded-lg hover:brightness-90 transition-colors"
         >
-          + Nuevo miembro
+          + Nueva profesional
         </button>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+      <div className="bg-brand-white rounded-xl border border-brand-brown/15 overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50">
               <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Nombre</th>
-              <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Contacto</th>
+              <th className="hidden md:table-cell text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Contacto</th>
               <th className="text-center px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Servicios</th>
-              <th className="text-center px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Rol · Comisión</th>
-              <th className="text-center px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Estado</th>
+              <th className="hidden md:table-cell text-center px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Rol · Comisión</th>
+              <th className="hidden md:table-cell text-center px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Estado</th>
               <th className="px-4 py-3" />
             </tr>
           </thead>
           <tbody>
             {staff.length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">Sin miembros de staff</td></tr>
+              <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">Aún no hay profesionales</td></tr>
             ) : (
               staff.map((s) => (
                 <tr key={s.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
                   <td className="px-4 py-3">
                     <p className="font-medium text-gray-900">{s.user.fullName}</p>
-                    {s.bio && <p className="text-xs text-gray-400 mt-0.5 truncate max-w-xs">{s.bio}</p>}
+                    <p className="md:hidden text-xs text-brand-black/60">
+                      {s.isPartner ? 'Socia' : s.commissionPct ? `${s.commissionPct}% comisión` : 'Sin comisión'}
+                      {!s.isActive && ' · Inactiva'}
+                    </p>
+                    {s.bio && <p className="hidden md:block text-xs text-brand-black/50 mt-0.5 truncate max-w-xs">{s.bio}</p>}
                   </td>
-                  <td className="px-4 py-3 text-gray-600">
+                  <td className="hidden md:table-cell px-4 py-3 text-brand-black/70">
                     <p>{s.user.email}</p>
                     {s.user.phone && <p className="text-xs text-gray-400">{s.user.phone}</p>}
                   </td>
@@ -376,7 +380,7 @@ export default function StaffPage() {
                       {s.staffServices.length} servicio{s.staffServices.length !== 1 ? 's' : ''}
                     </button>
                   </td>
-                  <td className="px-4 py-3 text-center">
+                  <td className="hidden md:table-cell px-4 py-3 text-center">
                     {s.isPartner ? (
                       <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-brand-cream text-brand-brown">Socia</span>
                     ) : s.commissionPct ? (
@@ -385,23 +389,23 @@ export default function StaffPage() {
                       <span className="text-xs text-gray-400">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-center">
+                  <td className="hidden md:table-cell px-4 py-3 text-center">
                     <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${s.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                       {s.isActive ? 'Activo' : 'Inactivo'}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="flex items-center justify-end gap-2">
+                    <div className="flex flex-col items-end gap-3 md:flex-row md:items-center md:justify-end md:gap-2">
                       <button onClick={() => setEditing(s)} className="text-xs text-gray-400 hover:text-gray-700 transition-colors">
                         Editar
                       </button>
-                      <button
+                      {s.isActive && <button
                         onClick={() => handleDelete(s)}
                         disabled={deletingId === s.id}
                         className="text-xs text-gray-400 hover:text-red-600 transition-colors disabled:opacity-40"
                       >
-                        Eliminar
-                      </button>
+                        Desactivar
+                      </button>}
                     </div>
                   </td>
                 </tr>

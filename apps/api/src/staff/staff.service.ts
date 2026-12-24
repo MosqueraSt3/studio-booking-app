@@ -35,6 +35,18 @@ export class StaffService {
     });
   }
 
+  directory() {
+    return this.prisma.staff.findMany({
+      select: {
+        id: true,
+        isActive: true,
+        user: { select: { fullName: true } },
+        staffServices: { select: { serviceId: true } },
+      },
+      orderBy: { displayOrder: 'asc' },
+    });
+  }
+
   async findOne(id: string) {
     const staff = await this.prisma.staff.findUnique({
       where: { id },
@@ -48,15 +60,15 @@ export class StaffService {
         },
       },
     });
-    if (!staff) throw new NotFoundException(`Staff ${id} not found`);
+    if (!staff) throw new NotFoundException('No se encontró la profesional');
     return staff;
   }
 
   async create(dto: CreateStaffDto) {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already in use');
+    if (existing) throw new ConflictException('Ese correo ya está en uso');
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, 12);
 
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -99,14 +111,19 @@ export class StaffService {
     });
   }
 
+  /**
+   * "Deleting" a professional deactivates them: their bookings, client notes and income are studio history.
+   * They lose access at once and their open agenda slots are removed.
+   */
   async remove(id: string) {
     const staff = await this.findOrFail(id);
     await this.prisma.$transaction(async (tx) => {
-      await tx.staffService.deleteMany({ where: { staffId: id } });
       await tx.availabilitySlot.deleteMany({ where: { staffId: id } });
-      await tx.clientNote.deleteMany({ where: { staffId: id } });
-      await tx.staff.delete({ where: { id } });
-      await tx.user.delete({ where: { id: staff.userId } });
+      await tx.staff.update({ where: { id }, data: { isActive: false } });
+      await tx.refreshToken.updateMany({
+        where: { userId: staff.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
     });
   }
 
@@ -125,7 +142,7 @@ export class StaffService {
 
   private async findOrFail(id: string) {
     const staff = await this.prisma.staff.findUnique({ where: { id } });
-    if (!staff) throw new NotFoundException(`Staff ${id} not found`);
+    if (!staff) throw new NotFoundException('No se encontró la profesional');
     return staff;
   }
 }

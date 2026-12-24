@@ -2,22 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import { surveyApi, type BookingSummary, type SurveyLink } from '@/lib/api';
+import { whatsappLink } from '@/lib/whatsapp';
 
 interface Props {
   booking: BookingSummary;
   onClose: () => void;
 }
 
-// Colombian mobile numbers are stored without country code
-const whatsappUrl = (phone: string, name: string, url: string) => {
-  let digits = phone.replace(/\D/g, '');
-  if (digits.length === 10 && digits.startsWith('3')) digits = `57${digits}`;
-  const text = encodeURIComponent(
-    `Hola ${name.split(' ')[0]}! Gracias por venir a Natalia Vásquez Studio. ` +
-      `¿Nos cuentas cómo te fue? Es solo un minuto: ${url}`,
+const whatsappUrl = (phone: string, name: string, url: string) =>
+  whatsappLink(
+    phone,
+    `Hola ${name.split(' ')[0]}! Gracias por venir a Natalia Vásquez Studio. ¿Nos cuentas cómo te fue? Es solo un minuto: ${url}`,
   );
-  return `https://wa.me/${digits}?text=${text}`;
-};
 
 const fmtDay = (key: string) =>
   new Date(`${key}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });

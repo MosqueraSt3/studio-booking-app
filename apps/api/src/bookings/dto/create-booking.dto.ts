@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { BookingSource } from '@studio/types';
 
 export class CreateBookingDto {
   @ApiProperty()
@@ -28,6 +29,17 @@ export class CreateBookingDto {
   @MaxLength(2000)
   @IsOptional()
   notes?: string;
+
+  @ApiPropertyOptional({ enum: BookingSource, description: 'How the client heard of the studio' })
+  @IsEnum(BookingSource)
+  @IsOptional()
+  source?: BookingSource;
+
+  @ApiPropertyOptional({ example: 'V-2026-12-14-1', description: 'Video or campaign code the client mentioned' })
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  sourceCode?: string;
 
   @ApiPropertyOptional()
   @IsNumber()

@@ -41,3 +41,9 @@ export const missingProfileFields = (client: ClientProfileFields): string[] => {
   if (!client.favoriteColor) missing.push('color favorito');
   return missing;
 };
+
+/** Asked before erasing a client: what goes, what stays, and that there is no way back. */
+export const deleteClientQuestion = (name: string, bookings: number) =>
+  bookings > 0
+    ? `¿Eliminar los datos de ${name}?\n\nSe borran su nombre, contacto, notas y comentarios. Sus citas e ingresos se conservan sin su nombre.\n\nNo se puede deshacer.`
+    : `¿Eliminar a ${name}?\n\nNo tiene citas, así que se borra por completo. No se puede deshacer.`;

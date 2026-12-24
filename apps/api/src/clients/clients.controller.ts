@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -17,11 +18,14 @@ import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 import { CreateClientNoteDto } from './dto/create-client-note.dto';
 import { ClientListQueryDto } from './dto/client-list-query.dto';
+import { UpdateConsentDto } from './dto/update-consent.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User, UserRole } from '@studio/types';
+import { AuditAction } from '@studio/db';
+import { Audit } from '../audit/audit.decorator';
 
 @ApiTags('clients')
 @Controller('admin/clients')
@@ -37,8 +41,8 @@ export class ClientsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.clientsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.clientsService.findOne(id, user);
   }
 
   @Post()
@@ -51,7 +55,23 @@ export class ClientsController {
     return this.clientsService.update(id, dto);
   }
 
+  @Patch(':id/consent')
+  updateConsent(@Param('id') id: string, @Body() dto: UpdateConsentDto, @CurrentUser() user: User) {
+    return this.clientsService.updateConsent(id, dto, user);
+  }
+
+  /** What the studio stores about her, to answer a request. */
+  @Audit(AuditAction.EXPORT, 'client')
+  @Get(':id/data')
+  @Roles(UserRole.ADMIN)
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  dataReport(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.clientsService.dataReport(id, user);
+  }
+
+  @Audit(AuditAction.DELETE, 'client')
   @Delete(':id')
+  @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id') id: string) {
     return this.clientsService.remove(id);
@@ -67,7 +87,7 @@ export class ClientsController {
   }
 
   @Get(':id/notes')
-  getNotes(@Param('id') clientId: string) {
-    return this.clientsService.getNotes(clientId);
+  getNotes(@Param('id') clientId: string, @CurrentUser() user: User) {
+    return this.clientsService.getNotes(clientId, user);
   }
 }
