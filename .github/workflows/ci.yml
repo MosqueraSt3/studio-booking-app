@@ -38,6 +38,12 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @studio/e2e
       - name: Build the images used by docs/deploy.md
         run: e2e/run.sh build
+      # Some runners come with something already listening on 80 or 443, and Caddy cannot start
+      - name: Free ports 80 and 443 for Caddy
+        run: |
+          sudo ss -ltnup 'sport = :80 or sport = :443' || true
+          sudo fuser -k -n tcp 80 443 || true
+          sudo fuser -k -n udp 443 || true
       - name: Use the app like a person would (made-up data, empty database)
         run: e2e/run.sh
       - name: Keep the screenshots of what failed
